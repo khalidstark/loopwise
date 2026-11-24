@@ -216,3 +216,41 @@ export function BeforeAfter({ before, after, steps }: { before: number; after: n
     </div>
   );
 }
+
+/** Before and after as paired bars, one pair per misconception. */
+export function ImprovementChart({ items }: { items: { label: string; before: number; after: number }[] }) {
+  return (
+    <figure className="chart">
+      <figcaption>
+        Share of the class who understand each idea
+        <span className="legend">
+          <span className="key before" /> Before the fix
+          <span className="key after" /> After
+        </span>
+      </figcaption>
+      <div className="chart-plot" role="img" aria-label={items.map((i) => `${i.label}: ${Math.round(i.before * 100)}% before, ${Math.round(i.after * 100)}% after`).join(". ")}>
+        <div className="chart-grid" aria-hidden="true">
+          <span>100%</span>
+          <span>50%</span>
+          <span>0%</span>
+        </div>
+        {items.map((item) => (
+          <div key={item.label} className="chart-group">
+            <div className="chart-bars">
+              <div className="bar before" style={{ height: `${item.before * 100}%` }}>
+                <span>{Math.round(item.before * 100)}%</span>
+              </div>
+              <div className="bar after" style={{ height: `${item.after * 100}%` }}>
+                <span>{Math.round(item.after * 100)}%</span>
+              </div>
+            </div>
+            <p dir="auto">
+              {item.label}
+              <strong>+{Math.round((item.after - item.before) * 100)} points</strong>
+            </p>
+          </div>
+        ))}
+      </div>
+    </figure>
+  );
+}

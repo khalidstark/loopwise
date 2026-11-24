@@ -51,6 +51,21 @@ export async function api<T = any>(path: string, options: { method?: string; jso
   return response.json();
 }
 
+/** Fetch a file from the API (with the teacher key) and hand it to the browser as a download. */
+export async function download(path: string, filename: string) {
+  const key = teacherKey();
+  const response = await fetch(`/api${path}`, { headers: key ? { "X-Teacher-Key": key } : {} });
+  if (!response.ok) throw new ApiError(response.status, "Couldn't prepare the file.");
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 export interface Question {
   id: string;
   type: "mcq" | "short";
@@ -178,6 +193,7 @@ export interface LessonView {
   students: RosterStudent[];
   memory: { id: number; kind: string; title: string; content: string; created: number; lesson_id: number }[];
   max_rounds: number;
+  model: { name: string; live: number; replayed: number };
 }
 
 export const pct = (value: number) => `${Math.round(value * 100)}%`;

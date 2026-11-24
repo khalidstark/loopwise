@@ -14,9 +14,14 @@ export default function Landing() {
     <div className="landing">
       <header className="topbar">
         <Logo />
-        <Link to="/join" className="btn ghost">
-          Join a class
-        </Link>
+        <div className="row">
+          <Link to="/how" className="btn quiet">
+            How it works
+          </Link>
+          <Link to="/join" className="btn ghost">
+            Join a class
+          </Link>
+        </div>
       </header>
       <main className="landing-main">
         <div className="landing-copy">

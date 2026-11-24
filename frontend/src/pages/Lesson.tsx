@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, LETTERS, api, approachName, gapName, pct, type AgentEvent, type LessonView, type Misconception, type Proposal, type Question, type Quiz } from "../api";
-import { ActionButton, BeforeAfter, Markdown, QuestionCard, QuestionEditor, usePolling } from "../ui";
+import { ApiError, LETTERS, api, approachName, download, gapName, pct, type AgentEvent, type LessonView, type Misconception, type Proposal, type Question, type Quiz } from "../api";
+import { ActionButton, BeforeAfter, ImprovementChart, Markdown, QuestionCard, QuestionEditor, usePolling } from "../ui";
 import { KeyGate, TeacherBar } from "./TeacherHome";
 
 const STEPS = ["Teach", "Quiz", "Diagnose", "Fix", "Check"];
@@ -40,7 +40,7 @@ const AGENT_CLASS: Record<string, string> = {
   "Simulated class": "a-sim",
 };
 
-function Timeline({ events, busy }: { events: AgentEvent[]; busy: string | null }) {
+function Timeline({ events, busy, model }: { events: AgentEvent[]; busy: string | null; model: LessonView["model"] }) {
   const end = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const count = events.length;
@@ -86,6 +86,10 @@ function Timeline({ events, busy }: { events: AgentEvent[]; busy: string | null 
         )}
         <div ref={end} />
       </div>
+      <p className="log-foot" title="An identical request (the demo lesson, run again) is answered from a saved copy. Anything new is a live model call.">
+        {model.name}: {model.live} live call{model.live === 1 ? "" : "s"}
+        {model.replayed > 0 ? `, ${model.replayed} replayed from cache` : ""} since the server started
+      </p>
     </aside>
   );
 }
@@ -673,6 +677,15 @@ function ReportView({ view }: { view: LessonView }) {
         </p>
       )}
       <p dir="auto">{report.summary}</p>
+      {report.items.length > 0 && <ImprovementChart items={report.items.map((i) => ({ label: i.label, before: i.baseline, after: i.final }))} />}
+      <div className="row no-print">
+        <ActionButton kind="ghost" working="Preparing…" onAct={() => download(`/lessons/${view.lesson.id}/slides.pptx`, `${view.lesson.title} (updated).pptx`)}>
+          Download the updated slides
+        </ActionButton>
+        <button className="btn ghost" onClick={() => window.print()}>
+          Print or save the report
+        </button>
+      </div>
       {report.items.length > 0 && (
         <table className="report-table">
           <thead>
@@ -680,7 +693,7 @@ function ReportView({ view }: { view: LessonView }) {
               <th>Misconception</th>
               <th>Before</th>
               <th>After</th>
-              <th className="wide">Share of class who understand</th>
+              <th>Rounds</th>
               <th>What worked</th>
             </tr>
           </thead>
@@ -695,9 +708,7 @@ function ReportView({ view }: { view: LessonView }) {
                   </td>
                   <td className="before-num">{pct(item.baseline)}</td>
                   <td className="after-num">{pct(item.final)}</td>
-                  <td>
-                    <BeforeAfter before={item.baseline} after={item.final} steps={item.history.slice(0, -1).map((h) => h.after)} />
-                  </td>
+                  <td>{item.history.length}</td>
                   <td>{worked ? `${approachName(worked.approach)}, round ${worked.round}` : "Nothing yet"}</td>
                 </tr>
               );
@@ -736,9 +747,14 @@ function SlidesTab({ view }: { view: LessonView }) {
   let original = 0;
   return (
     <div className="slides">
-      <p className="muted">
-        {view.slides.length} slides{added > 0 ? `, ${added} added by the agents after your approval (highlighted)` : ""}.
-      </p>
+      <div className="row between">
+        <p className="muted">
+          {view.slides.length} slides{added > 0 ? `, ${added} added by the agents after your approval (highlighted)` : ""}.
+        </p>
+        <ActionButton kind="ghost" working="Preparing…" onAct={() => download(`/lessons/${view.lesson.id}/slides.pptx`, `${view.lesson.title}${added ? " (updated)" : ""}.pptx`)}>
+          Download as PowerPoint
+        </ActionButton>
+      </div>
       {view.slides.map((slide) => {
         const isOriginal = slide.origin === "original";
         if (isOriginal) original += 1;
@@ -1018,7 +1034,7 @@ export default function Lesson() {
           {tab === "students" && <StudentsTab view={view} refresh={refresh} />}
           {tab === "memory" && <MemoryTab view={view} />}
         </div>
-        <Timeline events={view.events} busy={lesson.busy} />
+        <Timeline events={view.events} busy={lesson.busy} model={view.model} />
       </main>
     </div>
   );
