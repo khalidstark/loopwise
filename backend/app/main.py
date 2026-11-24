@@ -1,11 +1,15 @@
 """HTTP API for Loopwise."""
 from __future__ import annotations
 
+import hmac
+import os
+import re
+import secrets
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -14,6 +18,27 @@ from .agents import generator, grader, orchestrator, tutor
 from .agents.common import answer_label, class_size, lesson_slides, normalise_questions
 
 app = FastAPI(title="Loopwise")
+
+# Routes a student may call; each one identifies the student by their secret token.
+STUDENT_ROUTES = re.compile(r"^/api/(health|join|me(/.*)?|quizzes/\d+/submit|help/\d+/(practice|ask))$")
+
+
+@app.middleware("http")
+async def teacher_lock(request: Request, call_next):
+    """Everything else under /api is the teacher's. If LOOPWISE_TEACHER_KEY is set, it must be sent."""
+    key = os.environ.get("LOOPWISE_TEACHER_KEY", "").strip()
+    path = request.url.path
+    if key and path.startswith("/api/") and not STUDENT_ROUTES.match(path):
+        if not hmac.compare_digest(request.headers.get("x-teacher-key", ""), key):
+            return JSONResponse({"detail": "Teacher key needed."}, status_code=401)
+    return await call_next(request)
+
+
+def student_from(token: str | None) -> dict[str, Any]:
+    student = db.one("SELECT * FROM students WHERE token = ?", (token,)) if token else None
+    if not student:
+        raise HTTPException(401, "Join your class again to continue.")
+    return student
 
 
 def need(row: Any, what: str = "Not found") -> Any:
@@ -374,7 +399,7 @@ def lesson_view(lesson_id: int):
         mine = {l["misconception_id"]: l["status"] for l in links if l["student_id"] == student["id"]}
         practice = [h for h in helps if h["student_id"] == student["id"]]
         roster.append({
-            "id": student["id"], "name": student["name"], "simulated": bool(student["simulated"]),
+            "id": student["id"], "name": student["name"], "simulated": bool(student["simulated"]), "token": student["token"],
             "score": scores.get(student["id"]), "took_quiz": student["id"] in scores, "misconceptions": mine,
             "practice_done": sum(len(h["results"] or {}) for h in practice), "practice_total": sum(len(h["payload"]["practice"]) for h in practice),
             "practice_right": sum(1 for h in practice for r in (h["results"] or {}).values() if r["correct"]),
@@ -411,14 +436,11 @@ def join(body: JoinIn):
     name = " ".join(body.name.split())[:60]
     if not name:
         raise HTTPException(422, "Enter your name.")
-    existing = db.one("SELECT * FROM students WHERE course_id = ? AND lower(name) = lower(?)", (course["id"], name))
-    student_id = existing["id"] if existing else db.insert("students", course_id=course["id"], name=name, simulated=0)
-    return {"student_id": student_id}
-
-
-@app.get("/api/courses/{course_id}/students")
-def course_students(course_id: int):
-    return {"course": need(db.get("courses", course_id)), "students": db.q("SELECT id, name, simulated FROM students WHERE course_id = ? ORDER BY name", (course_id,))}
+    if db.one("SELECT id FROM students WHERE course_id = ? AND lower(name) = lower(?)", (course["id"], name)):
+        raise HTTPException(409, "Someone in this class already uses that name. Add your last name or an initial.")
+    token = secrets.token_urlsafe(18)
+    db.insert("students", course_id=course["id"], name=name, simulated=0, token=token)
+    return {"token": token}
 
 
 def _visible_quizzes(lesson_id: int, student_id: int) -> list[dict[str, Any]]:
@@ -426,9 +448,14 @@ def _visible_quizzes(lesson_id: int, student_id: int) -> list[dict[str, Any]]:
     return [z for z in quizzes if not z.get("audience") or student_id in z["audience"]]
 
 
-@app.get("/api/students/{student_id}")
-def student_home(student_id: int):
-    student = need(db.get("students", student_id))
+def _public(student: dict[str, Any]) -> dict[str, Any]:
+    return {"id": student["id"], "name": student["name"], "simulated": bool(student["simulated"])}
+
+
+@app.get("/api/me")
+def student_home(x_student_token: str | None = Header(None)):
+    student = student_from(x_student_token)
+    student_id = student["id"]
     course = db.get("courses", student["course_id"])
     lessons = []
     for lesson in db.q("SELECT id, title, stage FROM lessons WHERE course_id = ? AND stage != 'setup' ORDER BY id DESC", (course["id"],)):
@@ -438,12 +465,13 @@ def student_home(student_id: int):
         lesson["quizzes_open"] = sum(1 for z in quizzes if z["status"] == "open" and z["id"] not in done)
         lesson["help_waiting"] = sum(1 for h in helps if len(h["results"] or {}) < len(h["payload"]["practice"]))
         lessons.append(lesson)
-    return {"student": student, "course": course, "lessons": lessons}
+    return {"student": _public(student), "course": {"name": course["name"]}, "lessons": lessons}
 
 
-@app.get("/api/students/{student_id}/lessons/{lesson_id}")
-def student_lesson(student_id: int, lesson_id: int):
-    student = need(db.get("students", student_id))
+@app.get("/api/me/lessons/{lesson_id}")
+def student_lesson(lesson_id: int, x_student_token: str | None = Header(None)):
+    student = student_from(x_student_token)
+    student_id = student["id"]
     lesson = need(db.get("lessons", lesson_id))
     if lesson["course_id"] != student["course_id"]:
         raise HTTPException(404, "Not found")
@@ -488,7 +516,7 @@ def student_lesson(student_id: int, lesson_id: int):
             "practice": practice, "chat": row["chat"] or [],
         })
     return {
-        "student": student,
+        "student": _public(student),
         "lesson": {"id": lesson["id"], "title": lesson["title"], "stage": lesson["stage"]},
         "slides": lesson_slides(lesson_id),
         "quizzes": quizzes,
@@ -497,17 +525,19 @@ def student_lesson(student_id: int, lesson_id: int):
 
 
 class SubmitIn(BaseModel):
-    student_id: int
     answers: dict[str, Any]
 
 
 @app.post("/api/quizzes/{quiz_id}/submit")
-def quiz_submit(quiz_id: int, body: SubmitIn):
+def quiz_submit(quiz_id: int, body: SubmitIn, x_student_token: str | None = Header(None)):
+    student = student_from(x_student_token)
     quiz = need(db.get("quizzes", quiz_id))
-    need(db.get("students", body.student_id))
+    lesson = db.get("lessons", quiz["lesson_id"])
+    if lesson["course_id"] != student["course_id"] or (quiz.get("audience") and student["id"] not in quiz["audience"]):
+        raise HTTPException(404, "Not found")
     if quiz["status"] != "open":
         raise HTTPException(409, "This quiz is closed.")
-    if db.one("SELECT id FROM submissions WHERE quiz_id = ? AND student_id = ?", (quiz_id, body.student_id)):
+    if db.one("SELECT id FROM submissions WHERE quiz_id = ? AND student_id = ?", (quiz_id, student["id"])):
         raise HTTPException(409, "You already submitted this quiz.")
     answers = {}
     for question in quiz["questions"]:
@@ -516,8 +546,16 @@ def quiz_submit(quiz_id: int, body: SubmitIn):
             answers[question["id"]] = value if isinstance(value, int) and 0 <= value < len(question["options"]) else None
         else:
             answers[question["id"]] = str(value or "")[:500]
-    db.insert("submissions", quiz_id=quiz_id, student_id=body.student_id, answers_json=answers, created=db.now())
+    db.insert("submissions", quiz_id=quiz_id, student_id=student["id"], answers_json=answers, created=db.now())
     return {"ok": True}
+
+
+def _own_help(help_id: int, token: str | None) -> dict[str, Any]:
+    student = student_from(token)
+    row = db.get("help", help_id)
+    if not row or row["student_id"] != student["id"]:
+        raise HTTPException(404, "Not found")
+    return row
 
 
 class PracticeIn(BaseModel):
@@ -526,10 +564,11 @@ class PracticeIn(BaseModel):
 
 
 @app.post("/api/help/{help_id}/practice")
-def help_practice(help_id: int, body: PracticeIn):
-    row = need(db.get("help", help_id))
-    if not 0 <= body.index < len(row["payload"]["practice"]):
-        raise HTTPException(422, "No such practice question.")
+def help_practice(help_id: int, body: PracticeIn, x_student_token: str | None = Header(None)):
+    row = _own_help(help_id, x_student_token)
+    practice = row["payload"]["practice"]
+    if not 0 <= body.index < len(practice) or not 0 <= body.choice < len(practice[body.index]["options"]):
+        raise HTTPException(422, "No such practice question or option.")
     return tutor.practice(help_id, body.index, body.choice)
 
 
@@ -538,8 +577,10 @@ class AskIn(BaseModel):
 
 
 @app.post("/api/help/{help_id}/ask")
-def help_ask(help_id: int, body: AskIn):
-    need(db.get("help", help_id))
+def help_ask(help_id: int, body: AskIn, x_student_token: str | None = Header(None)):
+    row = _own_help(help_id, x_student_token)
+    if len(row["chat"] or []) >= 60:
+        raise HTTPException(429, "That's a long chat. Ask your teacher about the rest.")
     message = body.message.strip()[:600]
     if not message:
         raise HTTPException(422, "Type a question.")

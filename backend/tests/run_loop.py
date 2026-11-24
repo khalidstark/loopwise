@@ -63,6 +63,8 @@ print("\nREPORT:", view["lesson"]["report"]["summary"])
 for item in view["lesson"]["report"]["items"]:
     print(f"  {item['label']}: {item['baseline']:.0%} -> {item['final']:.0%} [{item['status']}] still: {item['still']}")
 student = next(s for s in view["students"] if s["practice_total"])
-print("\nstudent view keys:", list(ok(client.get(f"/api/students/{student['id']}/lessons/{lesson_id}")).keys()))
+H = {"X-Student-Token": student["token"]}
+assert client.get(f"/api/me/lessons/{lesson_id}").status_code == 401
+print("\nstudent view keys:", list(ok(client.get(f"/api/me/lessons/{lesson_id}", headers=H)).keys()))
 helps = db.q("SELECT id FROM help WHERE student_id = ?", (student["id"],))
-print("tutor:", ok(client.post(f"/api/help/{helps[0]['id']}/ask", json={"message": "I still don't get it, can you explain another way?"}))["chat"][-1]["text"])
+print("tutor:", ok(client.post(f"/api/help/{helps[0]['id']}/ask", json={"message": "I still don't get it, can you explain another way?"}, headers=H))["chat"][-1]["text"])

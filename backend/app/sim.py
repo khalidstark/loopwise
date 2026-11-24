@@ -8,6 +8,7 @@ has to try again.
 from __future__ import annotations
 
 import random
+import secrets
 from typing import Any
 
 from . import db, llm
@@ -32,7 +33,7 @@ def add_students(course_id: int, count: int) -> int:
         if added >= count:
             break
         if name not in existing:
-            db.insert("students", course_id=course_id, name=name, simulated=1)
+            db.insert("students", course_id=course_id, name=name, simulated=1, token=secrets.token_urlsafe(18))
             added += 1
     return added
 
