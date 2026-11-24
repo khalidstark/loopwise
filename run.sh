@@ -1,5 +1,5 @@
 #!/bin/sh
-# Start Loopwise on http://localhost:8000 (builds the front end the first time).
+# Start Loopwise on http://localhost:8765 (builds the front end the first time).
 set -e
 cd "$(dirname "$0")"
 
@@ -17,4 +17,4 @@ fi
 cd backend
 # 127.0.0.1 keeps it on this computer. To let students join from other devices:
 #   LOOPWISE_TEACHER_KEY=pick-a-key HOST=0.0.0.0 ./run.sh
-exec .venv/bin/uvicorn app.main:app --host "${HOST:-127.0.0.1}" --port "${PORT:-8000}"
+exec .venv/bin/uvicorn app.main:app --host "${HOST:-127.0.0.1}" --port "${PORT:-8765}"

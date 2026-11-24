@@ -187,6 +187,7 @@ textarea { resize: vertical; line-height: 1.45; }
 .dot.pulse { background: var(--marker); outline: 2px solid var(--ink); animation: pulse 1.2s ease-in-out infinite; }
 .log-title { margin: 2px 0 0; font-weight: 700; font-size: 0.93rem; line-height: 1.3; }
 .log-detail { margin: 3px 0 0; font-size: 0.86rem; color: var(--ink-2); line-height: 1.4; }
+.log-detail p { margin: 0; }
 .a-orch { border-left-color: var(--ink); } .a-orch .dot { background: var(--ink); }
 .a-grader { border-left-color: #b4530a; } .a-grader .dot { background: #b4530a; }
 .a-analyst { border-left-color: #6a3fb5; } .a-analyst .dot { background: #6a3fb5; }
@@ -245,12 +246,12 @@ textarea { resize: vertical; line-height: 1.45; }
 .mis { background: var(--sheet); border: 1px solid var(--line); border-left: 6px solid var(--red); border-radius: 4px 12px 12px 4px; padding: 18px 22px; margin: 14px 0; }
 .mis.status-resolved { border-left-color: var(--green); }
 .mis > header { display: flex; justify-content: space-between; gap: 14px; align-items: flex-start; }
-.mis > header p { color: var(--ink-2); margin: 4px 0 0; }
+.mis-desc { color: var(--ink-2); margin-top: 4px; }
 .mis-facts { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 14px 0 6px; }
 .fact-label { display: block; font-size: 0.8rem; color: var(--ink-3); font-weight: 700; margin-bottom: 2px; }
 .chips { display: inline-flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .chip { font-size: 0.82rem; font-weight: 700; border: 1.5px solid var(--ink); border-radius: 5px; padding: 0 7px; }
-.chip.slide { background: var(--ink); color: #fff; }
+.chip.on-slide { background: var(--ink); color: #fff; }
 .gap { font-size: 0.9rem; margin-left: 4px; }
 .finding { background: var(--paper); border-radius: 8px; padding: 10px 14px; max-width: none; }
 .mis-measure { margin: 14px 0 8px; max-width: 520px; }
@@ -284,6 +285,22 @@ textarea { resize: vertical; line-height: 1.45; }
 .order { color: var(--ink-2); }
 .past { margin: 28px 0; }
 .past summary { cursor: pointer; font-weight: 700; padding: 8px 0; }
+
+/* fix grouped under its misconception */
+.fix-group { margin: 22px 0 34px; }
+.fix-group > .mis { margin-bottom: 0; border-bottom-right-radius: 0; }
+.fix-items { margin-left: 22px; padding-left: 20px; border-left: 3px solid var(--marker); }
+.fix-label { font-weight: 700; font-size: 0.9rem; margin: 0; padding-top: 14px; }
+.agents { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 4px; }
+.agents li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; border-left: 4px solid var(--line); color: var(--ink-3); }
+.agents li.seen, .agents li.active { color: var(--ink); }
+.agents li.active { background: var(--marker-soft); }
+.agents li:not(.seen):not(.active) { border-left-color: var(--line); }
+.agents li:not(.seen):not(.active) .dot { background: var(--line); }
+.agents .dot { margin-top: 7px; }
+.agents strong { display: block; }
+.agent-does { display: block; font-size: 0.88rem; color: var(--ink-2); }
+.agent-last { display: block; font-size: 0.88rem; font-weight: 700; margin-top: 2px; }
 
 /* report */
 .report { border: 2px solid var(--green); }
@@ -386,6 +403,7 @@ textarea { resize: vertical; line-height: 1.45; }
   .report-table th:nth-child(4), .report-table td:nth-child(4) { display: none; }
 }
 @media (max-width: 560px) {
+  .fix-items { margin-left: 6px; padding-left: 10px; }
   .wrap { padding-inline: 16px; }
   .panel, .help, .mis { padding-inline: 16px; }
   .proposal { padding-inline: 16px; }

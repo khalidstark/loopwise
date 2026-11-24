@@ -69,13 +69,9 @@ function Timeline({ events, busy }: { events: AgentEvent[]; busy: string | null 
                   <time>{new Date(event.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time>
                 </div>
                 <p className="log-title" dir="auto">
-                  {event.title}
+                  {event.title.replace(/`/g, "")}
                 </p>
-                {event.detail && (
-                  <p className="log-detail" dir="auto">
-                    {event.detail}
-                  </p>
-                )}
+                {event.detail && <Markdown text={event.detail} className="log-detail" />}
               </div>
             </div>
           );
@@ -91,6 +87,42 @@ function Timeline({ events, busy }: { events: AgentEvent[]; busy: string | null 
         <div ref={end} />
       </div>
     </aside>
+  );
+}
+
+const AGENTS = [
+  { name: "Orchestrator", does: "Receives each event and decides which agent runs next" },
+  { name: "Grader", does: "Marks answers and groups wrong answers into misconceptions" },
+  { name: "Curriculum Analyst", does: "Finds the slide that caused each misconception" },
+  { name: "Content Generator", does: "Writes the missing slide, student help and follow-up quiz" },
+  { name: "Student Tutor", does: "Gives each student help for their own mistake" },
+];
+
+/** Who is doing what right now: the five agents, the active one marked, each with its latest step. */
+function AgentBoard({ view }: { view: LessonView }) {
+  const events = view.events.filter((e) => e.round === view.lesson.round);
+  const latest = [...events].reverse().find((e) => AGENTS.some((a) => a.name === e.agent));
+  return (
+    <section className="panel next working-panel">
+      <h2>{view.lesson.busy}…</h2>
+      <p className="muted">This usually takes one to two minutes. Every step is recorded in the activity log.</p>
+      <ul className="agents">
+        {AGENTS.map((agent) => {
+          const last = [...events].reverse().find((e) => e.agent === agent.name);
+          const active = latest?.agent === agent.name;
+          return (
+            <li key={agent.name} className={`${AGENT_CLASS[agent.name]} ${active ? "active" : last ? "seen" : ""}`}>
+              <span className={`dot ${active ? "pulse" : ""}`} />
+              <div>
+                <strong>{agent.name}</strong>
+                <span className="agent-does">{agent.does}</span>
+                {last && <span className="agent-last" dir="auto">{active ? "Now: " : "Last: "}{last.title.replace(/`/g, "")}</span>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -141,7 +173,7 @@ function QuizSetup({ view, refresh }: { view: LessonView; refresh: () => Promise
                 <span>Questions</span>
                 <input type="number" min={3} max={15} value={count} onChange={(e) => setCount(Number(e.target.value))} />
               </label>
-              <ActionButton working="Writing the quiz (about 30 seconds)…" onAct={async () => take(await api(`/lessons/${lessonId}/quiz/generate`, { json: { count } }))}>
+              <ActionButton working="Writing the quiz (up to a minute)…" onAct={async () => take(await api(`/lessons/${lessonId}/quiz/generate`, { json: { count } }))}>
                 Write the quiz
               </ActionButton>
             </div>
@@ -248,15 +280,16 @@ function QuizOpen({ view, quiz, refresh }: { view: LessonView; quiz: Quiz; refre
 
 // ---------- diagnosis ----------
 
-function Diagnosis({ view }: { view: LessonView }) {
+function Diagnosis({ view, exclude = [], title = "What the class got wrong, and why" }: { view: LessonView; exclude?: number[]; title?: string }) {
   const main = view.quizzes.find((q) => q.kind === "main")!;
   const number = (qid: string) => main.questions.findIndex((q) => q.id === qid) + 1;
-  if (view.misconceptions.length === 0) return null;
+  const list = view.misconceptions.filter((m) => !exclude.includes(m.id));
+  if (list.length === 0) return null;
   return (
     <section>
-      <h2 className="section-title">What the class got wrong, and why</h2>
+      <h2 className="section-title">{title}</h2>
       <div className="mis-list">
-        {view.misconceptions.map((mis) => (
+        {list.map((mis) => (
           <MisconceptionCard key={mis.id} mis={mis} view={view} number={number} main={main} />
         ))}
       </div>
@@ -272,7 +305,7 @@ function MisconceptionCard({ mis, view, number, main }: { mis: Misconception; vi
       <header>
         <div>
           <h3 dir="auto">{mis.label}</h3>
-          <p dir="auto">{mis.description}</p>
+          <Markdown text={mis.description} className="mis-desc" />
         </div>
         <span className={`pill ${mis.status}`}>{status}</span>
       </header>
@@ -299,7 +332,7 @@ function MisconceptionCard({ mis, view, number, main }: { mis: Misconception; vi
             <span className="fact-label">Cause in the slides</span>
             <span className="chips">
               {mis.analysis.slide_positions.map((p) => (
-                <span key={p} className="chip slide">
+                <span key={p} className="chip on-slide">
                   Slide {p}
                 </span>
               ))}
@@ -309,9 +342,7 @@ function MisconceptionCard({ mis, view, number, main }: { mis: Misconception; vi
         )}
       </div>
       {mis.analysis && (
-        <p className="finding" dir="auto">
-          {mis.analysis.finding}
-        </p>
+        <Markdown text={mis.analysis.finding} className="finding" />
       )}
       <div className="mis-measure">
         <div className="measure-nums">
@@ -580,7 +611,11 @@ function Approvals({ view, refresh }: { view: LessonView; refresh: () => Promise
   const pending = current.filter((p) => p.status === "pending");
   const revising = current.some((p) => p.status === "revising");
   const order = ["slide", "help", "followup_quiz", "reorder"];
-  const sorted = [...current].sort((a, b) => (a.misconception_id ?? 1e9) - (b.misconception_id ?? 1e9) || order.indexOf(a.kind) - order.indexOf(b.kind));
+  const sorted = [...current].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+  const main = view.quizzes.find((q) => q.kind === "main")!;
+  const number = (qid: string) => main.questions.findIndex((q) => q.id === qid) + 1;
+  const groups = view.misconceptions.map((mis) => ({ mis, items: sorted.filter((p) => p.misconception_id === mis.id) })).filter((g) => g.items.length > 0);
+  const rest = sorted.filter((p) => p.misconception_id === null);
   return (
     <section className="approvals">
       <div className="approvals-head">
@@ -604,7 +639,19 @@ function Approvals({ view, refresh }: { view: LessonView; refresh: () => Promise
           Approve all {pending.length}
         </ActionButton>
       </div>
-      {sorted.map((proposal) => (
+      {groups.map(({ mis, items }) => (
+        <div key={mis.id} className="fix-group">
+          <MisconceptionCard mis={mis} view={view} number={number} main={main} />
+          <div className="fix-items">
+            <p className="fix-label">The fix the agents drafted for this</p>
+            {items.map((proposal) => (
+              <ProposalCard key={`${proposal.id}-${proposal.revision}`} proposal={proposal} view={view} refresh={refresh} readOnly={false} />
+            ))}
+          </div>
+        </div>
+      ))}
+      {rest.length > 0 && <h2 className="section-title">For the whole {round === 1 ? "class" : "group"}</h2>}
+      {rest.map((proposal) => (
         <ProposalCard key={`${proposal.id}-${proposal.revision}`} proposal={proposal} view={view} refresh={refresh} readOnly={false} />
       ))}
     </section>
@@ -947,16 +994,15 @@ export default function Lesson() {
             <>
               {lesson.stage === "setup" && <QuizSetup view={view} refresh={refresh} />}
               {openQuiz && (lesson.stage === "quiz_open" || lesson.stage === "followup_open") && !lesson.busy && <QuizOpen view={view} quiz={openQuiz} refresh={refresh} />}
-              {lesson.busy && (
-                <section className="panel next working-panel">
-                  <h2>{lesson.busy}…</h2>
-                  <p className="muted">The agents are working. Each step shows up in the activity log as it happens. This usually takes one to two minutes.</p>
-                </section>
-              )}
+              {lesson.busy && <AgentBoard view={view} />}
               {lesson.stage === "done" && lesson.report && <ReportView view={view} />}
               {lesson.stage === "approval" && !lesson.busy && <Approvals view={view} refresh={refresh} />}
               {lesson.stage === "approval" && lesson.busy && view.proposals.some((p) => p.status === "revising") && <Approvals view={view} refresh={refresh} />}
-              <Diagnosis view={view} />
+              <Diagnosis
+                view={view}
+                exclude={lesson.stage === "approval" ? view.proposals.filter((p) => p.round === lesson.round && p.misconception_id !== null).map((p) => p.misconception_id as number) : []}
+                title={lesson.stage === "approval" && lesson.round > 1 ? "Already fixed" : undefined}
+              />
               {past.length > 0 && (
                 <details className="past">
                   <summary>What you approved earlier ({past.length} items)</summary>
