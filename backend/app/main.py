@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, demo, ingest, llm, sim
+from . import db, demo, export, ingest, llm, sim
 from .agents import generator, grader, orchestrator, tutor
 from .agents.common import answer_label, class_size, lesson_slides, normalise_questions
 
@@ -427,7 +427,16 @@ def lesson_view(lesson_id: int):
         "students": roster,
         "memory": db.q("SELECT * FROM memory WHERE course_id = ? ORDER BY id DESC LIMIT 60", (course["id"],)),
         "max_rounds": orchestrator.MAX_ROUNDS,
+        "model": {"name": llm.model(), **llm.STATS},
     }
+
+
+@app.get("/api/lessons/{lesson_id}/slides.pptx")
+def lesson_pptx(lesson_id: int):
+    """The current deck, with the approved new slides in place, as a PowerPoint file."""
+    lesson = need(db.get("lessons", lesson_id))
+    data = export.deck_pptx(lesson, lesson_slides(lesson_id))
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers={"Content-Disposition": 'attachment; filename="lesson-slides.pptx"'})
 
 
 # ---------- students ----------
