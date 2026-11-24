@@ -18,15 +18,22 @@ Students on other devices: `LOOPWISE_TEACHER_KEY=pick-a-key HOST=0.0.0.0 ./run.s
 ## The 3-minute demo
 
 1. **My classes → Load the demo lesson.** A Python loops deck (10 slides with real gaps), a 10-question quiz and 30 simulated students.
-2. **Simulate 30 students answering**, then **Close the quiz and start the agents.** Watch the agents panel and the activity log (about a minute).
-3. Read the diagnosis: each misconception, who has it, the slide that caused it. Under each one sits the drafted fix: a new slide and help for those students. Try **Send back with a note** or **Edit** on one, then **Approve all**.
-4. **Students** tab → **See their view** on a struggling student: their own wrong answers, the explanation, practice, and the tutor.
+2. **Simulate 30 students answering**, then **Close the quiz and start the agents.** The agents panel shows who is working; the log records each step (about 6 seconds, see "Speed" below).
+3. Read the diagnosis: each misconception, who has it, the slide that caused it. Under each one sits the drafted fix. Use **Send back with a note** on one item to show a live rewrite (about 10 seconds), then **Approve all**.
+4. **Students** tab → **See their view** on a struggling student: their own wrong answers, the explanation, practice, and the tutor (live).
 5. **Simulate students reading help and answering**, then **Close the follow-up and measure.** One misconception resists the first approach, so round 2 drafts new help with a different one.
-6. Approve round 2, simulate, close. The report shows before and after for each misconception and who still needs you.
+6. Approve round 2, simulate, close. The report shows the before/after chart, who still needs you, and **Download the updated slides** (PowerPoint).
 
-To demo the upload path instead, use **New lesson** with `samples/loops-lecture.pdf`, then **I have a quiz** with `samples/loops-quiz.txt`.
+Other paths worth showing: **New lesson** with `samples/loops-lecture.pdf` and **I have a quiz** with `samples/loops-quiz.txt` (everything live, about 90 seconds for the whole loop); a real student joining at `/join` with the class code; `/how` for the architecture in plain words. A fuller talk track is in `docs/PITCH.md`.
 
-Simulated students hold hidden misconceptions (`backend/app/sim.py`) that the agents never read; they only see answers. Most students who get help learn; one misconception mostly resists the first approach.
+### Speed and the replay cache
+
+Every model answer is saved under a hash of the exact request (`backend/llm_cache/`). An identical request is answered from disk after a 2-second pause instead of calling the model. The demo lesson always sends the same requests, and its saved answers are in the repo, so steps 2, 5 and 6 run in seconds and work without wifi. Anything new is a live call: your own lesson, a real student's answers, a note to rewrite something, the tutor. The activity log's footer shows how many calls were live and how many were replayed.
+
+- Turn it off: `LOOPWISE_CACHE=0 ./run.sh` (the demo's first pass then takes about 40 seconds).
+- After changing a prompt, refresh the demo's saved answers: `rm -rf backend/llm_cache && (cd backend && .venv/bin/python -m tests.run_loop)`, then `git add -f backend/llm_cache`.
+
+Simulated students hold hidden misconceptions (`backend/app/sim.py`) that the agents never read; they only see answers. Most students who get help learn; one misconception mostly resists the first approach. So the improvement numbers in the demo show the loop working, not a classroom result.
 
 ## How it works
 
@@ -55,7 +62,10 @@ follow-up closed ->   measure; fixed, retry or escalate  ->   Grader, Memory, (C
 ## Checks
 
 ```sh
-cd backend && .venv/bin/python -m tests.run_loop   # full demo loop against the real model, throwaway database
+cd backend
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest tests -q          # 6 tests with a scripted model, under a second
+.venv/bin/python -m tests.run_loop           # the full demo loop against Muse, throwaway database
 ```
 
 ## Limits
