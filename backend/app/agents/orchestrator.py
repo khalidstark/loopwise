@@ -243,11 +243,11 @@ def _finish(lesson_id: int) -> None:
     if report["items"]:
         try:
             summary = llm.ask_text(
-                "You are the Orchestrator of a teaching assistant, writing the closing report for the teacher. 3 or 4 plain sentences, no headings, no lists. "
-                "Say what improved with the numbers (percentage points), which approach worked where, and how many students still need the teacher. "
-                "Use only the facts given. Write in the language of the lesson title.",
+                "You are the Orchestrator of a teaching assistant, writing the closing note for the teacher. Two or three plain sentences, at most 60 words, no lists. "
+                "A table next to your note already shows every number, so do not list them: say the one thing that mattered most, which approach worked (and which did not, if a retry was needed), "
+                "and how many students still need the teacher. Use only the facts given. Write in the language of the lesson title.",
                 f"Lesson: {lesson['title']}. Class size: {report['class_size']}. Rounds run: {report['rounds']}.\n" + "\n".join(lines),
-                max_tokens=1200,
+                max_tokens=4000,
             )
         except llm.LLMError:
             best = max(report["items"], key=lambda i: i["final"] - i["baseline"])
@@ -261,4 +261,4 @@ def _finish(lesson_id: int) -> None:
             "memory", course_id=lesson["course_id"], lesson_id=lesson_id, kind="student_flag", title=f"{student['name']} needs one-to-one help",
             content=f"After “{lesson['title']}”, {student['name']} still holds: {', '.join(student['misconceptions'])}.", data_json={"student_id": student["id"]}, created=db.now(),
         )
-    db.log(lesson_id, NAME, "Loop closed. Report ready", summary, kind="report")
+    db.log(lesson_id, NAME, "Loop closed. Report ready", f"{len(report['struggling'])} students still need the teacher. The full report is on the lesson page.", kind="report")

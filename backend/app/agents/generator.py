@@ -274,7 +274,6 @@ Work out each answer before writing correct_index.
         f"LESSON: {lesson['title']}\n\n{deck_text(slides, 1200)}",
         QUIZ_SCHEMA,
         name="quiz",
-        effort="medium",
         max_tokens=9000,
     )
     return {"title": result.get("title") or f"{lesson['title']} quiz", "questions": normalise_questions(result.get("questions", []))}
