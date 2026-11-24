@@ -59,7 +59,7 @@ def create_demo() -> int:
     course_id = db.insert("courses", name="CS101: Intro to Programming", code=new_code(), created=db.now())
     sim.add_students(course_id, 30)
     lesson_id = db.insert(
-        "lessons", course_id=course_id, title=LESSON_TITLE, stage="quiz_open", round=0, threshold=0.7,
+        "lessons", course_id=course_id, title=LESSON_TITLE, stage="quiz_open", round=0, threshold=0.65,
         sim_plan_json={"hidden": HIDDEN}, created=db.now(),
     )
     for position, (title, body) in enumerate(SLIDES, start=1):

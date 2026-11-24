@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS students (
 );
 CREATE TABLE IF NOT EXISTS lessons (
   id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, title TEXT NOT NULL,
-  stage TEXT DEFAULT 'setup', round INTEGER DEFAULT 0, threshold REAL DEFAULT 0.8,
+  stage TEXT DEFAULT 'setup', round INTEGER DEFAULT 0, threshold REAL DEFAULT 0.65,
   busy TEXT, error TEXT, sim_plan_json TEXT, report_json TEXT, created REAL
 );
 CREATE TABLE IF NOT EXISTS slides (

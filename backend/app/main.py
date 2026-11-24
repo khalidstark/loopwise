@@ -142,7 +142,7 @@ async def create_lesson(
     if course_id is None:
         course_id = db.insert("courses", name=course_name.strip() or "My class", code=demo.new_code(), created=db.now())
     need(db.get("courses", course_id), "Class not found")
-    lesson_id = db.insert("lessons", course_id=course_id, title=title.strip() or "Untitled lesson", stage="setup", round=0, threshold=0.7, created=db.now())
+    lesson_id = db.insert("lessons", course_id=course_id, title=title.strip() or "Untitled lesson", stage="setup", round=0, threshold=0.65, created=db.now())
     for position, slide in enumerate(slides[:120], start=1):
         db.insert("slides", lesson_id=lesson_id, position=position, title=slide["title"], body=slide["body"], origin="original")
     db.log(lesson_id, "Orchestrator", "Material received", f"Read {min(len(slides), 120)} slides. Next: add a quiz.", kind="waiting")

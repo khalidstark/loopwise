@@ -43,7 +43,7 @@ Write the fix. A teacher will review everything before students see it.
 
 What to write:
 - approach: pick the teaching approach most likely to work, using the class history. Never pick one listed as already tried.
-- approach_reason: one sentence, why this approach for this class.
+- approach_reason: one sentence, why this approach for this class. Name approaches in plain words ("a step-by-step trace"), never by their key.
 - slide: a new slide for the lesson that closes the gap for future classes. title: at most 8 words. body (markdown): at most 110 words, the idea stated plainly plus one small example. It must fit the slides around it.
 - help: a note for the students who made this mistake, addressed to "you", using the chosen approach. headline: at most 9 words, names the idea without blame.
   explanation (markdown): at most 150 words. Start from what they likely thought, show why it breaks, give the right way to think. Never just restate the rule.

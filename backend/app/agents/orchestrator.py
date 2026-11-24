@@ -192,7 +192,7 @@ def _on_followup_closed(lesson_id: int) -> None:
             db.insert(
                 "memory", course_id=course_id, lesson_id=lesson_id, kind="approach_result",
                 title=f"{mis['label']}: {approach.replace('_', ' ')} {'worked' if worked else 'did not work'}",
-                content=f"Lesson “{lesson['title']}”, misconception “{mis['label']}”: approach {approach} took class understanding from {before_pct}% to {after_pct}% ({result['fixed']} of {started} struggling students recovered). Verdict: {'worked' if worked else 'not enough'}.",
+                content=f"Lesson “{lesson['title']}”, misconception “{mis['label']}”: the “{approach.replace('_', ' ')}” approach took class understanding from {before_pct}% to {after_pct}% ({result['fixed']} of {started} struggling students recovered). Verdict: {'worked' if worked else 'not enough'}.",
                 data_json={"misconception_id": mis_id, "approach": approach, "before": result["before"], "after": result["after"], "worked": worked, "round": round_no},
                 created=db.now(),
             )
