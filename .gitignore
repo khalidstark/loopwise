@@ -6,3 +6,4 @@ node_modules/
 frontend/dist/
 backend/data/
 .DS_Store
+backend/llm_cache/
