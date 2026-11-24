@@ -1,0 +1,107 @@
+Loops quiz
+
+1. What does a `for` loop over a list do?
+   a) Runs its body once for each item in the list
+   b) Runs its body once, with the whole list
+   c) Runs until the list is empty, removing items
+   d) Runs forever unless stopped
+
+2. How many times does this print "hi"?
+
+for i in range(4):
+    print("hi")
+
+   a) 3
+   b) 4
+   c) 5
+   d) It gives an error
+
+3. What is the output?
+
+for name in ["Ali", "Sara"]:
+    print(name)
+
+   a) Ali
+   b) Ali Sara (on two lines)
+   c) Sara
+   d) name name
+
+4. What is the LAST number printed?
+
+for i in range(1, 6):
+    print(i)
+
+   a) 4
+   b) 5
+   c) 6
+   d) 7
+
+5. What does this print?
+
+total = 0
+for n in [2, 4, 6]:
+    total += n
+print(total)
+
+   a) 6
+   b) 12
+   c) 0
+   d) 246
+
+6. What does this print?
+
+x = 0
+while x < 3:
+    x = x + 2
+    print(x)
+
+   a) 2
+   b) 2 then 4
+   c) 0 then 2
+   d) 2 then 4 then 6
+
+7. Which one gives exactly the numbers 1, 2, 3, ... 10?
+   a) range(10)
+   b) range(1, 10)
+   c) range(1, 11)
+   d) range(0, 10)
+
+8. What does this print?
+
+for i in range(5):
+    if i == 2:
+        continue
+    print(i)
+
+   a) 0 1
+   b) 0 1 3 4
+   c) 0 1 2 3 4
+   d) 0 1 3 4 5
+
+9. What does this print?
+
+n = 10
+while n > 0:
+    n = n - 4
+print(n)
+
+   a) 0
+   b) 2
+   c) -2
+   d) 6
+
+10. What does this print?
+
+count = 0
+for i in range(1, 5):
+    if i % 2 == 0:
+        continue
+    count += 1
+print(count)
+
+   a) 1
+   b) 2
+   c) 3
+   d) 4
+
+Answer key: 1a, 2b, 3b, 4b, 5b, 6b, 7c, 8b, 9c, 10b
