@@ -7,6 +7,7 @@ import tempfile
 import time
 
 os.environ["LOOPWISE_DATA"] = tempfile.mkdtemp(prefix="loopwise-")
+os.environ["LOOPWISE_TEACHER_KEY"] = "test-key"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -15,7 +16,7 @@ from app.agents import orchestrator  # noqa: E402
 from app.main import app  # noqa: E402
 
 orchestrator.SYNC = True
-client = TestClient(app)
+client = TestClient(app, headers={"X-Teacher-Key": "test-key"})
 
 
 def ok(response):

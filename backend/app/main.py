@@ -25,12 +25,19 @@ STUDENT_ROUTES = re.compile(r"^/api/(health|join|me(/.*)?|quizzes/\d+/submit|hel
 
 @app.middleware("http")
 async def teacher_lock(request: Request, call_next):
-    """Everything else under /api is the teacher's. If LOOPWISE_TEACHER_KEY is set, it must be sent."""
+    """Everything else under /api is the teacher's.
+
+    With LOOPWISE_TEACHER_KEY set, the key must be sent. Without it, teacher routes
+    answer only to this computer, so a server reachable on a network is never open.
+    """
     key = os.environ.get("LOOPWISE_TEACHER_KEY", "").strip()
     path = request.url.path
-    if key and path.startswith("/api/") and not STUDENT_ROUTES.match(path):
-        if not hmac.compare_digest(request.headers.get("x-teacher-key", ""), key):
-            return JSONResponse({"detail": "Teacher key needed."}, status_code=401)
+    if path.startswith("/api/") and not STUDENT_ROUTES.match(path):
+        if key:
+            if not hmac.compare_digest(request.headers.get("x-teacher-key", ""), key):
+                return JSONResponse({"detail": "Teacher key needed."}, status_code=401)
+        elif (request.client.host if request.client else "") not in ("127.0.0.1", "::1", "localhost"):
+            return JSONResponse({"detail": "Teacher pages only open on the computer running Loopwise. Start it with LOOPWISE_TEACHER_KEY to use them from elsewhere."}, status_code=401)
     return await call_next(request)
 
 
@@ -399,7 +406,9 @@ def lesson_view(lesson_id: int):
         mine = {l["misconception_id"]: l["status"] for l in links if l["student_id"] == student["id"]}
         practice = [h for h in helps if h["student_id"] == student["id"]]
         roster.append({
-            "id": student["id"], "name": student["name"], "simulated": bool(student["simulated"]), "token": student["token"],
+            "id": student["id"], "name": student["name"], "simulated": bool(student["simulated"]),
+            # only simulated students can be opened from the teacher's side; a real student's token stays theirs
+            "token": student["token"] if student["simulated"] else None,
             "score": scores.get(student["id"]), "took_quiz": student["id"] in scores, "misconceptions": mine,
             "practice_done": sum(len(h["results"] or {}) for h in practice), "practice_total": sum(len(h["payload"]["practice"]) for h in practice),
             "practice_right": sum(1 for h in practice for r in (h["results"] or {}).values() if r["correct"]),
