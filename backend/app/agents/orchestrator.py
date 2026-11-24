@@ -248,6 +248,7 @@ def _finish(lesson_id: int) -> None:
                 "and how many students still need the teacher. Use only the facts given. Write in the language of the lesson title.",
                 f"Lesson: {lesson['title']}. Class size: {report['class_size']}. Rounds run: {report['rounds']}.\n" + "\n".join(lines),
                 max_tokens=4000,
+                cache=True,
             )
         except llm.LLMError:
             best = max(report["items"], key=lambda i: i["final"] - i["baseline"])

@@ -121,7 +121,7 @@ def _write_fix(lesson: dict[str, Any], quiz: dict[str, Any], mis: dict[str, Any]
         + f"Write exactly {n_followup} followup questions"
         + ("." if with_slide else ". Do not write a slide this time.")
     )
-    fix = llm.ask_json(SYSTEM, user, {"type": "object", "properties": properties}, name="fix", effort="medium", max_tokens=9000)
+    fix = llm.ask_json(SYSTEM, user, {"type": "object", "properties": properties}, name="fix", max_tokens=9000)
     rng = random.Random(mis["id"] * 100 + lesson["round"])
     fix["help"]["practice"] = [_shuffle(q, rng) for q in fix["help"].get("practice", [])][:3]
     fix["followup"] = [_shuffle(q, rng) for q in fix.get("followup", [])][:n_followup]

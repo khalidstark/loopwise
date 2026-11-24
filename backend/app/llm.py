@@ -5,6 +5,7 @@ MODEL_API_KEY, sent in the Authorization header and never logged.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import random
@@ -36,6 +37,44 @@ _load_env()
 
 class LLMError(Exception):
     pass
+
+
+# --- replay cache ---
+# A model answer is saved under a hash of the exact request. An identical request later
+# (the demo lesson, run again) is answered from disk in under a second, so a demo survives
+# slow or missing wifi. Anything new (a teacher's note, a real class, the tutor) is a live call.
+# LOOPWISE_CACHE=0 turns it off.
+CACHE_DIR = Path(os.environ.get("LOOPWISE_CACHE_DIR", Path(__file__).resolve().parent.parent / "llm_cache"))
+STATS = {"live": 0, "replayed": 0}
+
+
+def _cache_path(body: dict[str, Any]) -> Path | None:
+    if os.environ.get("LOOPWISE_CACHE", "1") == "0":
+        return None
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
+    return CACHE_DIR / f"{digest}.json"
+
+
+def _send(body: dict[str, Any], cache: bool) -> dict[str, Any]:
+    path = _cache_path(body) if cache else None
+    if path and path.exists():
+        try:
+            data = json.loads(path.read_text())
+            time.sleep(float(os.environ.get("LOOPWISE_REPLAY_DELAY", "2")))  # long enough to watch each agent step in the log
+            STATS["replayed"] += 1
+            return data
+        except (OSError, json.JSONDecodeError):
+            pass
+    data = _post(body)
+    STATS["live"] += 1
+    choice = (data.get("choices") or [{}])[0]
+    if path and choice.get("finish_reason") != "length" and (choice.get("message") or {}).get("content"):
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"choices": [{"finish_reason": choice.get("finish_reason"), "message": {"content": choice["message"]["content"]}}], "usage": data.get("usage")}, ensure_ascii=False))
+        except OSError:
+            pass
+    return data
 
 
 def model() -> str:
@@ -87,7 +126,7 @@ def strict(schema: Any) -> Any:
     return schema
 
 
-def ask_json(system: str, user: str, schema: dict[str, Any], name: str = "answer", effort: str = "low", max_tokens: int = 8000) -> dict[str, Any]:
+def ask_json(system: str, user: str, schema: dict[str, Any], name: str = "answer", effort: str = "low", max_tokens: int = 8000, cache: bool = True) -> dict[str, Any]:
     """One structured answer. Retries once when the answer is cut off or isn't JSON."""
     body = {
         "model": model(),
@@ -98,7 +137,7 @@ def ask_json(system: str, user: str, schema: dict[str, Any], name: str = "answer
     }
     problem = ""
     for _ in range(2):
-        data = _post(body)
+        data = _send(body, cache)
         choice = (data.get("choices") or [{}])[0]
         content = (choice.get("message") or {}).get("content")
         if choice.get("finish_reason") == "length":
@@ -109,20 +148,22 @@ def ask_json(system: str, user: str, schema: dict[str, Any], name: str = "answer
             problem = "empty answer"
             continue
         try:
-            return json.loads(content)
+            parsed = json.loads(content)
+            return parsed
         except json.JSONDecodeError:
             problem = "answer was not JSON"
     raise LLMError(f"Model answer unusable: {problem}")
 
 
-def ask_text(system: str, user: str, effort: str = "low", max_tokens: int = 2500) -> str:
-    data = _post(
+def ask_text(system: str, user: str, effort: str = "low", max_tokens: int = 2500, cache: bool = False) -> str:
+    data = _send(
         {
             "model": model(),
             "reasoning_effort": effort,
             "max_completion_tokens": max_tokens,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        }
+        },
+        cache,
     )
     content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content")
     if not content:

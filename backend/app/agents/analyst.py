@@ -86,7 +86,6 @@ def analyse(lesson: dict[str, Any], quiz: dict[str, Any], misconception_ids: lis
         f"LESSON: {lesson['title']}\nSlides are numbered 1 to {len(slides)}.\n\n{deck_text(use)}\n\n=====\n\n" + "\n\n".join(blocks),
         SCHEMA,
         name="curriculum_analysis",
-        effort="medium",
     )
     by_key = {a["key"]: a for a in result.get("analyses", [])}
     last = len(slides)

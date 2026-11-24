@@ -179,7 +179,7 @@ def diagnose(lesson: dict[str, Any], quiz: dict[str, Any]) -> list[int]:
         lines.append(f"    {count} student(s): {pattern}")
 
     db.log(lesson_id, NAME, "Looking for shared wrong answers", f"{len(patterns)} different wrong-answer patterns across {size} students.", kind="thinking")
-    result = llm.ask_json(CLUSTER_SYSTEM, "\n".join(lines), CLUSTER_SCHEMA, name="misconceptions", effort="medium")
+    result = llm.ask_json(CLUSTER_SYSTEM, "\n".join(lines), CLUSTER_SCHEMA, name="misconceptions")
 
     minimum = max(2, math.ceil(size * 0.08))
     found = []

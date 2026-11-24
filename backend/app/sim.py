@@ -73,7 +73,6 @@ def _invent_hidden(lesson: dict[str, Any], quiz: dict[str, Any]) -> list[dict[st
             },
         },
         name="hidden_beliefs",
-        effort="medium",
     )
     by_id = {q["id"]: q for q in quiz["questions"]}
     hidden = []
@@ -131,10 +130,11 @@ def answer_main(lesson: dict[str, Any], quiz: dict[str, Any]) -> int:
     plan = ensure_plan(lesson, quiz)
     done = {s["student_id"] for s in db.q("SELECT student_id FROM submissions WHERE quiz_id = ?", (quiz["id"],))}
     count = 0
-    for student in _sim_students(lesson["course_id"]):
+    # Seeds use the student's place in the roster, not database ids, so the same class answers the same way every run.
+    for index, student in enumerate(_sim_students(lesson["course_id"])):
         if student["id"] in done:
             continue
-        rng = random.Random(f"main-{quiz['id']}-{student['id']}")
+        rng = random.Random(f"main-{index}")
         held = plan["holds"].get(str(student["id"]), [])
         answers = {}
         for question in quiz["questions"]:
@@ -179,7 +179,7 @@ def answer_followup(lesson: dict[str, Any], quiz: dict[str, Any]) -> int:
     if round_no not in learned_marks:
         for mis_id, hidden in mapping.items():
             rows = [r for r in db.q("SELECT * FROM help WHERE misconception_id = ? AND round = ?", (mis_id, round_no)) if r["student_id"] in sim_ids]
-            rng = random.Random(f"learn-{lesson['id']}-{mis_id}-{round_no}")
+            rng = random.Random(f"learn-{hidden['key'] if hidden else 'none'}-{round_no}")
             rng.shuffle(rows)
             holders = [r for r in rows if hidden and hidden["key"] in plan["holds"].get(str(r["student_id"]), [])]
             rate = STUBBORN_FIRST if hidden and hidden.get("stubborn") and round_no == 1 else LEARN
@@ -202,10 +202,10 @@ def answer_followup(lesson: dict[str, Any], quiz: dict[str, Any]) -> int:
     audience = set(quiz["audience"]) if quiz.get("audience") else None
     done = {s["student_id"] for s in db.q("SELECT student_id FROM submissions WHERE quiz_id = ?", (quiz["id"],))}
     count = 0
-    for student_id in sorted(sim_ids):
+    for index, student_id in enumerate(sorted(sim_ids)):
         if student_id in done or (audience is not None and student_id not in audience):
             continue
-        rng = random.Random(f"follow-{quiz['id']}-{student_id}")
+        rng = random.Random(f"follow-{round_no}-{index}")
         held = plan["holds"].get(str(student_id), [])
         answers = {}
         for question in quiz["questions"]:
