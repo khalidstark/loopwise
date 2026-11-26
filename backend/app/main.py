@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, demo, export, ingest, llm, sim
+from . import db, deck, demo, ingest, llm, sim
 from .agents import generator, grader, orchestrator, tutor
 from .agents.common import answer_label, class_size, lesson_slides, normalise_questions
 
@@ -132,20 +132,23 @@ async def create_lesson(
         if len(data) > 25 * 1024 * 1024:
             raise HTTPException(413, "That file is over 25 MB.")
         try:
-            slides = ingest.parse_upload(file.filename, data)
+            source = ingest.read_deck(file.filename, data)
         except Exception:
             raise HTTPException(400, "Couldn't read that file. Use a PDF, PPTX, or a text/markdown file.")
     else:
-        slides = ingest.from_text(text)
-    if not slides:
+        source = {"slides": ingest.from_text(text), "theme": None, "background": None, "pdf": None}
+    slides = source["slides"][:120]
+    if sum(len(s["body"]) + len(s["title"]) for s in slides) < 40:
         raise HTTPException(400, "No text found in the material. A scanned PDF has no text to read; paste the text instead.")
     if course_id is None:
         course_id = db.insert("courses", name=course_name.strip() or "My class", code=demo.new_code(), created=db.now())
     need(db.get("courses", course_id), "Class not found")
     lesson_id = db.insert("lessons", course_id=course_id, title=title.strip() or "Untitled lesson", stage="setup", round=0, threshold=0.65, created=db.now())
-    for position, slide in enumerate(slides[:120], start=1):
-        db.insert("slides", lesson_id=lesson_id, position=position, title=slide["title"], body=slide["body"], origin="original")
-    db.log(lesson_id, "Orchestrator", "Material received", f"Read {min(len(slides), 120)} slides. Next: add a quiz.", kind="waiting")
+    for position, slide in enumerate(slides, start=1):
+        db.insert("slides", lesson_id=lesson_id, position=position, title=slide["title"], body=slide["body"], origin="original", page=slide.get("page"))
+    if source["theme"]:
+        deck.save(lesson_id, source["theme"], source["background"], source["pdf"])
+    db.log(lesson_id, "Orchestrator", "Material received", f"Read {len(slides)} slides. Next: add a quiz.", kind="waiting")
     return {"lesson_id": lesson_id}
 
 
@@ -158,6 +161,7 @@ def delete_lesson(lesson_id: int):
     for table in ("quizzes", "misconceptions", "slides", "proposals", "help", "events", "memory"):
         db.run(f"DELETE FROM {table} WHERE lesson_id = ?", (lesson_id,))
     db.run("DELETE FROM lessons WHERE id = ?", (lesson_id,))
+    deck.drop(lesson_id)
     return {"ok": True}
 
 
@@ -352,6 +356,8 @@ def proposal_edit(proposal_id: int, body: PayloadIn):
     incoming = body.payload
     if proposal["kind"] == "slide":
         payload.update(title=str(incoming.get("title", payload["title"])).strip() or payload["title"], body=str(incoming.get("body", payload["body"])))
+        if "steps" in incoming:
+            payload["steps"] = deck.clean_steps(incoming["steps"])
         title = payload["title"]
     elif proposal["kind"] == "help":
         payload.update(headline=str(incoming.get("headline", payload["headline"])).strip() or payload["headline"], explanation=str(incoming.get("explanation", payload["explanation"])))
@@ -431,11 +437,46 @@ def lesson_view(lesson_id: int):
     }
 
 
+PNG = {"Cache-Control": "private, max-age=3600"}
+
+
+@app.get("/api/lessons/{lesson_id}/slides/{slide_id}.png")
+def slide_image(lesson_id: int, slide_id: int, w: int = 1280):
+    """A slide as a picture: the teacher's own page, or an added slide drawn in the deck's look."""
+    slide = need(db.one("SELECT * FROM slides WHERE id = ? AND lesson_id = ?", (slide_id, lesson_id)))
+    slides = lesson_slides(lesson_id)
+    return Response(deck.slide_png(lesson_id, deck.numbered(lesson_id, slides, slide), len(slides), 640 if w <= 640 else 1280), media_type="image/png", headers=PNG)
+
+
+@app.get("/api/proposals/{proposal_id}/preview.png")
+def proposal_preview(proposal_id: int):
+    """How a drafted slide will look in the deck, before it is approved."""
+    proposal = _proposal(proposal_id)
+    if proposal["kind"] != "slide":
+        raise HTTPException(404, "Only slides have a preview.")
+    payload, lesson_id = proposal["payload"], proposal["lesson_id"]
+    slides = lesson_slides(lesson_id)
+    draft = {"title": payload["title"], "body": payload["body"], "extra": {"steps": payload.get("steps")}, "origin": "agent", "before": payload.get("insert_before")}
+    return Response(deck.slide_png(lesson_id, deck.numbered(lesson_id, slides, draft), len(slides)), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/lessons/{lesson_id}/slides.pdf")
+def lesson_pdf(lesson_id: int, original: bool = False):
+    """The deck as PDF. Original pages are untouched; approved new slides sit where they belong."""
+    need(db.get("lessons", lesson_id))
+    slides = lesson_slides(lesson_id)
+    if original:
+        slides = [s for s in slides if s["origin"] != "agent"]
+    data = deck.export_pdf(lesson_id, [deck.numbered(lesson_id, slides, s) for s in slides])
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="lesson-slides.pdf"'})
+
+
 @app.get("/api/lessons/{lesson_id}/slides.pptx")
 def lesson_pptx(lesson_id: int):
-    """The current deck, with the approved new slides in place, as a PowerPoint file."""
-    lesson = need(db.get("lessons", lesson_id))
-    data = export.deck_pptx(lesson, lesson_slides(lesson_id))
+    """The same deck for PowerPoint."""
+    need(db.get("lessons", lesson_id))
+    slides = lesson_slides(lesson_id)
+    data = deck.export_pptx(lesson_id, [deck.numbered(lesson_id, slides, s) for s in slides])
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers={"Content-Disposition": 'attachment; filename="lesson-slides.pptx"'})
 
 
@@ -544,6 +585,17 @@ def student_lesson(lesson_id: int, x_student_token: str | None = Header(None)):
 
 class SubmitIn(BaseModel):
     answers: dict[str, Any]
+
+
+@app.get("/api/me/lessons/{lesson_id}/slides/{slide_id}.png")
+def my_slide_image(lesson_id: int, slide_id: int, x_student_token: str | None = Header(None)):
+    student = student_from(x_student_token)
+    lesson = need(db.get("lessons", lesson_id))
+    if lesson["course_id"] != student["course_id"]:
+        raise HTTPException(404, "Not found")
+    slide = need(db.one("SELECT * FROM slides WHERE id = ? AND lesson_id = ?", (slide_id, lesson_id)))
+    slides = lesson_slides(lesson_id)
+    return Response(deck.slide_png(lesson_id, deck.numbered(lesson_id, slides, slide), len(slides)), media_type="image/png", headers=PNG)
 
 
 @app.post("/api/quizzes/{quiz_id}/submit")

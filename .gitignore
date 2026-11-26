@@ -7,3 +7,4 @@ frontend/dist/
 backend/data/
 .DS_Store
 backend/llm_cache/
+samples/giu/

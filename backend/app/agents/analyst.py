@@ -18,7 +18,7 @@ Rules:
 - gap: missing_explanation (never taught), too_shallow (mentioned, not explained), missing_example (rule given, never shown),
   bad_ordering (used before it is taught), ambiguous_wording (a sentence can be read the wrong way), not_in_material (material is fine).
 - slide_positions: the slides involved (where the wrong idea starts, or where the missing idea should have been).
-- finding: one or two sentences a teacher can act on, naming slide numbers.
+- finding: one sentence of at most 24 words a teacher can act on, naming slide numbers.
 - insert_before: the slide number a new explanation slide should go in front of (use last slide number + 1 to append).
 - fix_direction: one sentence on what the new slide must make clear.
 - order: only if moving existing slides would help, give the full new order as slide numbers; otherwise an empty list.

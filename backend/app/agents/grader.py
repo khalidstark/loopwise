@@ -106,7 +106,7 @@ Rules:
 - Each signal names one question and the one wrong answer that this belief leads to. Never list a correct answer as a signal.
 - Wrong answers that are scattered, rare, or have no common cause are slips: leave them out. Do not invent misconceptions.
 - Report at most 4, most widespread first. If the class has none, return an empty list.
-- label: at most 8 words, naming the belief as a statement ("range includes its stop value"), not starting with "Thinks" or "Students". description: one or two sentences describing the belief in the student's head, in the third person ("The student believes ..."), never "you".
+- label: at most 8 words, naming the belief as a statement ("range includes its stop value"), not starting with "Thinks" or "Students". description: one sentence of at most 22 words describing the belief in the student's head, in the third person ("The student believes ..."), never "you".
 - key: short snake_case id.
 {STYLE}"""
 

@@ -1,12 +1,13 @@
 """Content Generator agent: writes the fix. Slides, student help with practice, follow-up quizzes."""
 from __future__ import annotations
 
+import json
 import math
 import random
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from .. import db, llm
+from .. import db, deck, llm
 from .common import APPROACHES, LETTERS, STYLE, active_count, deck_text, lesson_slides, memory_notes, normalise_questions
 
 NAME = "Content Generator"
@@ -21,7 +22,24 @@ MCQ = {
         "explanation": {"type": "string"},
     },
 }
-SLIDE = {"type": "object", "properties": {"title": {"type": "string"}, "body": {"type": "string"}}}
+STEP = {
+    "type": "object",
+    "properties": {
+        "caption": {"type": "string"},
+        "cells": {"type": "array", "items": {"type": "string"}},
+        "pointers": {"type": "array", "items": {"type": "object", "properties": {"label": {"type": "string"}, "index": {"type": "integer"}}}},
+    },
+}
+SLIDE = {"type": "object", "properties": {"title": {"type": "string"}, "body": {"type": "string"}, "steps": {"type": "array", "items": STEP}}}
+
+SLIDE_RULES = """Slide rules. The slide is drawn in the look of the teacher's own deck, so write it the way the slides around it are written.
+- title: at most 7 words.
+- body (markdown): at most 3 short bullets, 45 words in total. One idea per bullet. Mark the one or two key terms with **bold**. Reuse the names, numbers and code style of the slides around it.
+  A short fenced code block (at most 5 lines) may replace a bullet when the lesson is about code.
+- steps: a picture of a row of boxes changing, used instead of describing it in words. Use it whenever the idea is about a sequence
+  (an array, list, queue, stack, string, a row of values) at successive moments. At most 3 steps, at most 8 cells each.
+  cells: the values in order. pointers: labels that point at a cell by 0-based index (for example front, rear, i, top).
+  caption: at most 9 words saying what just happened. Leave steps empty when the idea is not about a sequence."""
 HELP = {
     "type": "object",
     "properties": {
@@ -43,13 +61,14 @@ Write the fix. A teacher will review everything before students see it.
 
 What to write:
 - approach: pick the teaching approach most likely to work, using the class history. Never pick one listed as already tried.
-- approach_reason: one sentence, why this approach for this class. Name approaches in plain words ("a step-by-step trace"), never by their key.
-- slide: a new slide for the lesson that closes the gap for future classes. title: at most 8 words. body (markdown): at most 110 words, the idea stated plainly plus one small example. It must fit the slides around it.
+- approach_reason: at most 14 words, why this approach for this class. Name approaches in plain words ("a step-by-step trace"), never by their key.
+- slide: a new slide for the lesson that closes the gap for future classes: the idea stated plainly plus one small example. See the slide rules.
 - help: a note for the students who made this mistake, addressed to "you", using the chosen approach. headline: at most 9 words, names the idea without blame.
   explanation (markdown): at most 150 words. Start from what they likely thought, show why it breaks, give the right way to think. Never just restate the rule.
   practice: exactly 3 questions, easy to harder.
 - followup: questions for the follow-up quiz that checks whether the fix worked.
 
+{SLIDE_RULES}
 {QUESTION_RULES}
 {STYLE}"""
 
@@ -155,7 +174,7 @@ def build_round(lesson: dict[str, Any], quiz: dict[str, Any], misconception_ids:
             db.insert(
                 "proposals", lesson_id=lesson_id, round=round_no, misconception_id=mis["id"], kind="slide",
                 title=fix["slide"]["title"],
-                payload_json={"title": fix["slide"]["title"], "body": fix["slide"]["body"], "insert_before": before, "anchor_slide_id": anchor},
+                payload_json={"title": fix["slide"]["title"], "body": fix["slide"]["body"], "steps": deck.clean_steps(fix["slide"].get("steps")), "insert_before": before, "anchor_slide_id": anchor},
                 created=db.now(),
             )
         db.insert(
@@ -199,6 +218,7 @@ def build_round(lesson: dict[str, Any], quiz: dict[str, Any], misconception_ids:
 REVISE_SYSTEM = f"""You are the Content Generator agent of a teaching assistant. The teacher sent one of your drafts back with a note.
 Rewrite the draft so it does what the note asks. Keep what the note does not mention. Keep the same number of questions.
 
+{SLIDE_RULES}
 {QUESTION_RULES}
 {STYLE}"""
 
@@ -211,8 +231,8 @@ def revise(proposal: dict[str, Any], note: str) -> None:
     about = f"MISCONCEPTION: {mis['label']}\n{mis['description']}\n\n" if mis else ""
     rng = random.Random(proposal["id"] * 7 + proposal["revision"])
     if proposal["kind"] == "slide":
-        result = llm.ask_json(REVISE_SYSTEM, f"LESSON: {lesson['title']}\n{about}CURRENT SLIDE\nTitle: {payload['title']}\n{payload['body']}\n\nTEACHER'S NOTE: {note}", SLIDE, name="slide")
-        payload = {**payload, "title": result["title"], "body": result["body"]}
+        result = llm.ask_json(REVISE_SYSTEM, f"LESSON: {lesson['title']}\n{about}CURRENT SLIDE\nTitle: {payload['title']}\n{payload['body']}\nSteps: {json.dumps(payload.get('steps') or [])}\n\nTEACHER'S NOTE: {note}", SLIDE, name="slide")
+        payload = {**payload, "title": result["title"], "body": result["body"], "steps": deck.clean_steps(result.get("steps"))}
         title = result["title"]
     elif proposal["kind"] == "help":
         current = f"Headline: {payload['headline']}\n{payload['explanation']}\n\nPractice:\n" + "\n".join(

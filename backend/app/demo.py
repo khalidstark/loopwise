@@ -1,8 +1,11 @@
 """The demo lesson: Python loops, with gaps a real deck could have, and a 10-question quiz."""
 from __future__ import annotations
 
+import json
+import os
 import random
 import string
+from pathlib import Path
 
 from . import db, sim
 
@@ -54,8 +57,17 @@ def new_code() -> str:
             return code
 
 
+REAL_DECK = Path(__file__).resolve().parents[2] / "samples" / "giu" / "queues.pdf"
+
+
 def create_demo() -> int:
-    """A class of 30 simulated students and the loops lesson with its quiz open, ready to simulate."""
+    """A class of 30 simulated students and a lesson with its quiz open, ready to simulate.
+
+    When a real lecture deck is on this computer (samples/giu/queues.pdf, not in the repository),
+    the demo runs on it; otherwise on the built-in loops lesson.
+    """
+    if REAL_DECK.exists() and os.environ.get("LOOPWISE_DEMO") != "builtin":
+        return _create_real()
     course_id = db.insert("courses", name="CS101: Intro to Programming", code=new_code(), created=db.now())
     sim.add_students(course_id, 30)
     lesson_id = db.insert(
@@ -66,4 +78,24 @@ def create_demo() -> int:
         db.insert("slides", lesson_id=lesson_id, position=position, title=title, body=body, origin="original")
     db.insert("quizzes", lesson_id=lesson_id, kind="main", round=0, title="Loops quiz", status="open", questions_json=QUESTIONS)
     db.log(lesson_id, "Orchestrator", "Lesson ready", f"{len(SLIDES)} slides and a {len(QUESTIONS)}-question quiz. Waiting for students to answer.", kind="waiting")
+    return lesson_id
+
+
+def _create_real() -> int:
+    from . import deck
+
+    plan = json.loads((Path(__file__).parent / "demo_queues.json").read_text())
+    data = REAL_DECK.read_bytes()
+    slides, theme, background = deck.read_pdf(data)
+    course_id = db.insert("courses", name=plan["course"], code=new_code(), created=db.now())
+    sim.add_students(course_id, 30)
+    lesson_id = db.insert(
+        "lessons", course_id=course_id, title=plan["title"], stage="quiz_open", round=0, threshold=0.65,
+        sim_plan_json={"hidden": plan["hidden"]}, created=db.now(),
+    )
+    for position, slide in enumerate(slides, start=1):
+        db.insert("slides", lesson_id=lesson_id, position=position, title=slide["title"], body=slide["body"], origin="original", page=slide["page"])
+    deck.save(lesson_id, theme, background, data)
+    db.insert("quizzes", lesson_id=lesson_id, kind="main", round=0, title=plan["quiz_title"], status="open", questions_json=plan["questions"])
+    db.log(lesson_id, "Orchestrator", "Lesson ready", f"{len(slides)} slides and a {len(plan['questions'])}-question quiz. Waiting for students to answer.", kind="waiting")
     return lesson_id

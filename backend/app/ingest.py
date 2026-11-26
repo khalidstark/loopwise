@@ -24,17 +24,9 @@ def _split_title(text: str, fallback: str) -> tuple[str, str]:
 
 
 def from_pdf(data: bytes) -> list[dict]:
-    from pypdf import PdfReader
+    from . import deck
 
-    reader = PdfReader(io.BytesIO(data))
-    slides = []
-    for index, page in enumerate(reader.pages, start=1):
-        text = _clean(page.extract_text() or "")
-        if not text:
-            continue
-        title, body = _split_title(text, f"Page {index}")
-        slides.append({"title": title, "body": body})
-    return slides
+    return deck.read_pdf(data)[0]
 
 
 def from_pptx(data: bytes) -> list[dict]:
@@ -86,6 +78,27 @@ def parse_upload(filename: str, data: bytes) -> list[dict]:
     if name.endswith(".pptx"):
         return from_pptx(data)
     return from_text(data.decode("utf-8", errors="replace"))
+
+
+def read_deck(filename: str, data: bytes) -> dict:
+    """Slides plus, when the file has pages to keep, the deck itself: its theme, background and PDF."""
+    from . import deck
+
+    name = filename.lower()
+    pdf = data if name.endswith(".pdf") else deck.pptx_to_pdf(data) if name.endswith(".pptx") else None
+    if pdf:
+        slides, theme, background = deck.read_pdf(pdf)
+        if name.endswith(".pptx"):  # PowerPoint knows its own titles better than a guess from font sizes
+            for slide, own in zip(slides, _pptx_titles(data)):
+                slide["title"] = own or slide["title"]
+        return {"slides": slides, "theme": theme, "background": background, "pdf": pdf}
+    return {"slides": parse_upload(filename, data), "theme": None, "background": None, "pdf": None}
+
+
+def _pptx_titles(data: bytes) -> list[str]:
+    from pptx import Presentation
+
+    return [s.shapes.title.text.strip() if s.shapes.title is not None and s.shapes.title.has_text_frame else "" for s in Presentation(io.BytesIO(data)).slides]
 
 
 def file_text(filename: str, data: bytes) -> str:

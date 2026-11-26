@@ -77,6 +77,9 @@ def conn() -> sqlite3.Connection:
         _conn.row_factory = sqlite3.Row
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.executescript(SCHEMA)
+        for table, column in (("slides", "page INTEGER"), ("slides", "extra_json TEXT")):  # added after the first release
+            if column.split()[0] not in {row["name"] for row in _conn.execute(f"PRAGMA table_info({table})")}:
+                _conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
     return _conn
 
 

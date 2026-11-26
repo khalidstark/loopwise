@@ -123,6 +123,7 @@ def _apply_slides(lesson: dict[str, Any]) -> list[str]:
         db.insert(
             "slides", lesson_id=lesson_id, position=position, title=payload["title"], body=payload["body"],
             origin="agent", misconception_id=proposal["misconception_id"], added_round=round_no,
+            extra_json={"steps": payload.get("steps") or []},
         )
         notes.append(f"added slide “{payload['title']}” at position {position}")
     return notes
