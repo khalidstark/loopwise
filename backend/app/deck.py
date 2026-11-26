@@ -25,7 +25,7 @@ import pymupdf
 
 from . import db
 
-VERSION = 8  # bump to drop cached slide images after a change to the drawing code
+VERSION = 9  # bump to drop cached slide images after a change to the drawing code
 PAGE_NUMBER = re.compile(r"^\s*(\d+)(\s*/\s*\d+)?\s*$")
 
 
@@ -283,6 +283,10 @@ def save(lesson_id: int, theme: dict[str, Any], background: bytes, source: bytes
         (folder / "source.pdf").write_bytes(source)
 
 
+def theme_of(lesson_id: int) -> dict[str, Any]:
+    return load(lesson_id)[0]
+
+
 def load(lesson_id: int) -> tuple[dict[str, Any], bytes]:
     folder = lesson_dir(lesson_id)
     if not (folder / "theme.json").exists():  # lessons made before decks were kept
@@ -471,21 +475,52 @@ def draw(theme: dict[str, Any], background: bytes, title: str, body: str, steps:
 # ---------- images and exports ----------
 
 def numbered(lesson_id: int, slides: list[dict[str, Any]], slide: dict[str, Any]) -> dict[str, Any]:
-    """The slide with the page number to print on it. In an uploaded deck an added slide takes the number
-    of the page before it plus a letter (5a), so the teacher's own numbering still reads right."""
+    """The slide with the page number to print on it.
+
+    Once a slide has been added, every page is renumbered (6 / 26), the teacher's own pages included,
+    so the deck counts straight through. An untouched deck keeps its pages exactly as uploaded.
+    """
     theme, _ = load(lesson_id)
     spot = theme.get("number")
     if not spot:
         return {**slide, "number": ""}
-    if theme.get("house"):
-        position = slide.get("position") or slide.get("before") or len(slides) + 1
-        return {**slide, "number": str(position)}
-    at = slide.get("position") or slide.get("before") or len(slides) + 1
-    earlier = [s for s in slides if s["position"] < at and s.get("page") is not None and s is not slide and s.get("id") != slide.get("id")]
-    page = (earlier[-1]["page"] + 1) if earlier else 0
-    letters = sum(1 for s in slides if s.get("origin") == "agent" and s.get("id") != slide.get("id") and (earlier[-1]["position"] if earlier else 0) < s["position"] < at)
-    label = f"{page}{'abcdefgh'[min(letters, 7)]}"
-    return {**slide, "number": f"{label} / {theme['pages']}" if spot.get("of") else label}
+    draft = slide.get("position") is None
+    changed = draft or any(s.get("origin") == "agent" for s in slides)
+    if not changed and not theme.get("house"):
+        return {**slide, "number": ""}
+    total = len(slides) + (1 if draft else 0)
+    position = slide.get("position") or slide.get("before") or total
+    return {**slide, "number": f"{position} / {total}" if spot.get("of") else str(position)}
+
+
+def page_label(lesson_id: int, position: int, total: int) -> str:
+    spot = theme_of(lesson_id).get("number")
+    if not spot:
+        return ""
+    return f"{position} / {total}" if spot.get("of") else str(position)
+
+
+def _renumber(page: pymupdf.Page, theme: dict[str, Any], label: str) -> None:
+    """Replace the page number printed on one of the teacher's own pages."""
+    spot = theme.get("number")
+    found = [s for s in _spans(page) if s["box"][1] > page.rect.height * 0.86 and PAGE_NUMBER.match(s["text"])]
+    if not spot or not found:
+        return
+    old = max(found, key=lambda s: s["box"][0])
+    box = pymupdf.Rect(old["box"])
+    size, color = old["size"], _rgb(_hex(old["color"]))
+    # the colour behind the number: sample a thin strip just left of it
+    strip = pymupdf.Rect(max(0, box.x0 - 6), box.y0, max(1, box.x0 - 1), box.y1) & page.rect
+    pix = page.get_pixmap(clip=strip, matrix=pymupdf.Matrix(3, 3), alpha=False)
+    pixels = Counter(pix.samples[i : i + 3] for i in range(0, len(pix.samples), 3))
+    back = tuple(v / 255 for v in pixels.most_common(1)[0][0]) if pixels else (1, 1, 1)
+    length = pymupdf.get_text_length(label, "helv", size)
+    right = spot.get("right", True)
+    x = box.x1 - length if right else box.x0
+    cover = pymupdf.Rect(min(box.x0, x) - 1, box.y0 - 0.5, max(box.x1, x + length) + 1, box.y1 + 0.5)
+    page.add_redact_annot(cover, fill=back)
+    page.apply_redactions(images=0, graphics=0)
+    page.insert_text((x, box.y1 - size * 0.24), label, fontsize=size, fontname="helv", color=color)
 
 
 def slide_document(lesson_id: int, slide: dict[str, Any], total: int | None = None) -> pymupdf.Document:
@@ -496,6 +531,8 @@ def slide_document(lesson_id: int, slide: dict[str, Any], total: int | None = No
         if slide["page"] < len(deck):
             out = pymupdf.open()
             out.insert_pdf(deck, from_page=slide["page"], to_page=slide["page"])
+            if slide.get("number"):
+                _renumber(out[0], theme_of(lesson_id), slide["number"])
             return out
     theme, background = load(lesson_id)
     return draw(theme, background, slide.get("title") or "", slide.get("body") or "", (slide.get("extra") or {}).get("steps"), slide.get("number") or "")

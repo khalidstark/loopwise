@@ -167,16 +167,24 @@ def delete_lesson(lesson_id: int):
     return {"ok": True}
 
 
-def _set_main_quiz(lesson_id: int, quiz: dict[str, Any]) -> dict[str, Any]:
+def _set_main_quiz(lesson_id: int, quiz: dict[str, Any], part: str = "quiz") -> dict[str, Any]:
+    """Students answer one set of questions made of two parts, a quiz and an assignment. Setting a part replaces that part only."""
     if not quiz["questions"]:
         raise HTTPException(422, "No questions could be read from that.")
+    part = "assignment" if part == "assignment" else "quiz"
     existing = db.one("SELECT * FROM quizzes WHERE lesson_id = ? AND kind = 'main'", (lesson_id,))
     if existing and existing["status"] != "draft":
         raise HTTPException(409, "The quiz is already open.")
+    kept = [q for q in (existing["questions"] if existing else []) if q.get("source", "quiz") != part]
+    fresh = [{**q, "source": part, "id": f"{'a' if part == 'assignment' else 'q'}{i}"} for i, q in enumerate(quiz["questions"], start=1)]
+    questions = normalise_questions(sorted(kept + fresh, key=lambda q: q.get("source", "quiz") != "quiz"))
+    both = {q.get("source", "quiz") for q in questions} == {"quiz", "assignment"}
+    lesson = db.get("lessons", lesson_id)
+    title = f"{lesson['title']}: quiz and assignment" if both else quiz["title"]
     if existing:
-        db.update("quizzes", existing["id"], title=quiz["title"], questions_json=quiz["questions"])
+        db.update("quizzes", existing["id"], title=title, questions_json=questions)
         return db.get("quizzes", existing["id"])
-    quiz_id = db.insert("quizzes", lesson_id=lesson_id, kind="main", round=0, title=quiz["title"], status="draft", questions_json=quiz["questions"])
+    quiz_id = db.insert("quizzes", lesson_id=lesson_id, kind="main", round=0, title=title, status="draft", questions_json=questions)
     return db.get("quizzes", quiz_id)
 
 
@@ -188,7 +196,7 @@ def quiz_generate(lesson_id: int, body: CountIn):
 
 
 @app.post("/api/lessons/{lesson_id}/quiz/import")
-async def quiz_import(lesson_id: int, text: str = Form(""), file: UploadFile | None = File(None)):
+async def quiz_import(lesson_id: int, text: str = Form(""), part: str = Form("quiz"), file: UploadFile | None = File(None)):
     need(db.get("lessons", lesson_id))
     if file is not None and file.filename:
         try:
@@ -197,8 +205,8 @@ async def quiz_import(lesson_id: int, text: str = Form(""), file: UploadFile | N
             raise HTTPException(400, "Couldn't read that file.")
     if not text.strip():
         raise HTTPException(400, "Paste the quiz text or choose a file.")
-    quiz = guard_llm(lambda: generator.read_quiz(text))
-    return _set_main_quiz(lesson_id, quiz)
+    quiz = guard_llm(lambda: generator.read_quiz(text, 6 if part == "assignment" else 12))
+    return _set_main_quiz(lesson_id, quiz, part)
 
 
 class QuizIn(BaseModel):
@@ -449,11 +457,13 @@ PNG = {"Cache-Control": "private, max-age=3600"}
 
 
 @app.get("/api/lessons/{lesson_id}/slides/{slide_id}.png")
-def slide_image(lesson_id: int, slide_id: int, w: int = 1280):
-    """A slide as a picture: the teacher's own page, or an added slide drawn in the deck's look."""
+def slide_image(lesson_id: int, slide_id: int, w: int = 1280, orig: bool = False):
+    """A slide as a picture: the teacher's own page, or an added slide drawn in the deck's look.
+    `orig` gives the teacher's page exactly as uploaded, without the new page number."""
     slide = need(db.one("SELECT * FROM slides WHERE id = ? AND lesson_id = ?", (slide_id, lesson_id)))
     slides = lesson_slides(lesson_id)
-    return Response(deck.slide_png(lesson_id, deck.numbered(lesson_id, slides, slide), len(slides), 640 if w <= 640 else 1280), media_type="image/png", headers=PNG)
+    shown = {**slide, "number": ""} if orig else deck.numbered(lesson_id, slides, slide)
+    return Response(deck.slide_png(lesson_id, shown, len(slides), 640 if w <= 640 else 1280), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/proposals/{proposal_id}/preview.png")
@@ -464,8 +474,16 @@ def proposal_preview(proposal_id: int):
         raise HTTPException(404, "Only slides have a preview.")
     payload, lesson_id = proposal["payload"], proposal["lesson_id"]
     slides = lesson_slides(lesson_id)
-    draft = {"title": payload["title"], "body": payload["body"], "extra": {"steps": payload.get("steps")}, "origin": "agent", "before": payload.get("insert_before")}
-    return Response(deck.slide_png(lesson_id, deck.numbered(lesson_id, slides, draft), len(slides)), media_type="image/png", headers={"Cache-Control": "no-store"})
+    draft = {"title": payload["title"], "body": payload["body"], "extra": {"steps": payload.get("steps")}, "origin": "agent"}
+    # number it as the deck will read once every waiting slide is in
+    waiting = db.q("SELECT * FROM proposals WHERE lesson_id = ? AND kind = 'slide' AND status IN ('pending', 'revising') ORDER BY id", (lesson_id,))
+    place = lambda p: (p["payload"].get("insert_before") or len(slides) + 1, p["id"])
+    if any(p["id"] == proposal_id for p in waiting):
+        earlier = sum(1 for p in waiting if place(p) < place(proposal))
+        number = deck.page_label(lesson_id, place(proposal)[0] + earlier, len(slides) + len(waiting))
+    else:
+        number = deck.page_label(lesson_id, place(proposal)[0], len(slides))
+    return Response(deck.slide_png(lesson_id, {**draft, "number": number}, len(slides)), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/lessons/{lesson_id}/slides.pdf")
@@ -474,8 +492,9 @@ def lesson_pdf(lesson_id: int, original: bool = False):
     need(db.get("lessons", lesson_id))
     slides = lesson_slides(lesson_id)
     if original:
-        slides = [s for s in slides if s["origin"] != "agent"]
-    data = deck.export_pdf(lesson_id, [deck.numbered(lesson_id, slides, s) for s in slides])
+        data = deck.export_pdf(lesson_id, [{**s, "number": ""} for s in slides if s["origin"] != "agent"])
+    else:
+        data = deck.export_pdf(lesson_id, [deck.numbered(lesson_id, slides, s) for s in slides])
     return Response(data, media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="lesson-slides.pdf"'})
 
 
@@ -624,7 +643,7 @@ def quiz_submit(quiz_id: int, body: SubmitIn, x_student_token: str | None = Head
         if question["type"] == "mcq":
             answers[question["id"]] = value if isinstance(value, int) and 0 <= value < len(question["options"]) else None
         else:
-            answers[question["id"]] = str(value or "")[:500]
+            answers[question["id"]] = str(value or "")[: 6000 if question["type"] == "code" else 1000]
     db.insert("submissions", quiz_id=quiz_id, student_id=student["id"], answers_json=answers, created=db.now())
     return {"ok": True}
 
