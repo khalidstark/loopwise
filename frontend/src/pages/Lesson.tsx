@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, LETTERS, api, approachName, download, gapName, pct, type AgentEvent, type LessonView, type Misconception, type Proposal, type Question, type Quiz } from "../api";
-import { ActionButton, BeforeAfter, ImprovementChart, Markdown, QuestionCard, QuestionEditor, usePolling } from "../ui";
+import { ApiError, api, approachName, download, gapName, pct, type AgentEvent, type LessonView, type Misconception, type Proposal, type Question, type Quiz, type Slide } from "../api";
+import { ActionButton, ImprovementChart, Markdown, QuestionCard, QuestionEditor, SlideImg, usePolling } from "../ui";
 import { KeyGate, TeacherBar } from "./TeacherHome";
 
 const STEPS = ["Teach", "Quiz", "Diagnose", "Fix", "Check"];
@@ -26,6 +26,7 @@ function LoopTrack({ view }: { view: LessonView }) {
     </div>
   );
 }
+
 
 // ---------- the agent log ----------
 
@@ -94,39 +95,666 @@ function Timeline({ events, busy, model }: { events: AgentEvent[]; busy: string 
   );
 }
 
-const AGENTS = [
-  { name: "Orchestrator", does: "Receives each event and decides which agent runs next" },
-  { name: "Grader", does: "Marks answers and groups wrong answers into misconceptions" },
-  { name: "Curriculum Analyst", does: "Finds the slide that caused each misconception" },
-  { name: "Content Generator", does: "Writes the missing slide, student help and follow-up quiz" },
-  { name: "Student Tutor", does: "Gives each student help for their own mistake" },
-];
+// ---------- small pieces ----------
 
-/** Who is doing what right now: the five agents, the active one marked, each with its latest step. */
-function AgentBoard({ view }: { view: LessonView }) {
+const slidePath = (view: LessonView, slide: Slide, small = false) => `/lessons/${view.lesson.id}/slides/${slide.id}.png${small ? "?w=640" : ""}`;
+/** The Analyst numbers slides as they were when the quiz closed: the teacher's own deck. */
+const originalAt = (view: LessonView, position: number) => view.slides.filter((s) => s.origin !== "agent")[position - 1];
+const stamp = (value: unknown) => {
+  const text = JSON.stringify(value);
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+  return hash;
+};
+
+const AGENTS = ["Orchestrator", "Grader", "Curriculum Analyst", "Content Generator", "Student Tutor"];
+
+/** Who is working right now: five agents in a row, the active one lit, and its current step. */
+function AgentStrip({ view }: { view: LessonView }) {
   const events = view.events.filter((e) => e.round === view.lesson.round);
-  const latest = [...events].reverse().find((e) => AGENTS.some((a) => a.name === e.agent));
+  const latest = [...events].reverse().find((e) => AGENTS.includes(e.agent));
   return (
     <section className="panel next working-panel">
       <h2>{view.lesson.busy}…</h2>
-      <p className="muted">This usually takes one to two minutes. Every step is recorded in the activity log.</p>
-      <ul className="agents">
-        {AGENTS.map((agent) => {
-          const last = [...events].reverse().find((e) => e.agent === agent.name);
-          const active = latest?.agent === agent.name;
-          return (
-            <li key={agent.name} className={`${AGENT_CLASS[agent.name]} ${active ? "active" : last ? "seen" : ""}`}>
-              <span className={`dot ${active ? "pulse" : ""}`} />
-              <div>
-                <strong>{agent.name}</strong>
-                <span className="agent-does">{agent.does}</span>
-                {last && <span className="agent-last" dir="auto">{active ? "Now: " : "Last: "}{last.title.replace(/`/g, "")}</span>}
-              </div>
+      <ol className="agent-row">
+        {AGENTS.map((name) => (
+          <li key={name} className={`${AGENT_CLASS[name]} ${latest?.agent === name ? "active" : events.some((e) => e.agent === name) ? "seen" : ""}`}>
+            <span className={`dot ${latest?.agent === name ? "pulse" : ""}`} />
+            {name}
+          </li>
+        ))}
+      </ol>
+      {latest && (
+        <p className="now-line" dir="auto">
+          {latest.title.replace(/`/g, "")}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ---------- step: a quiz is open ----------
+
+function QuizOpen({ view, quiz, refresh }: { view: LessonView; quiz: Quiz; refresh: () => Promise<void> }) {
+  const followup = quiz.kind === "followup";
+  const simulated = view.students.filter((s) => s.simulated).length;
+  const share = quiz.expected ? quiz.submitted / quiz.expected : 0;
+  return (
+    <section className="panel next quiz-open">
+      <div className="qo-count" style={{ ["--share" as string]: share }}>
+        <strong className="big-num">
+          {quiz.submitted} of {quiz.expected || "0"}
+        </strong>
+        <span>answered</span>
+      </div>
+      <div className="qo-body">
+        <h2>{followup ? `Follow-up quiz is open (round ${quiz.round})` : "The quiz is open"}</h2>
+        <p className="muted">
+          Join at <code className="code">{window.location.host}/join</code> with code <code className="code">{view.course.code}</code>
+        </p>
+        <div className="row">
+          <ActionButton
+            kind="ghost"
+            working="Simulating…"
+            onAct={async () => {
+              await api(`/quizzes/${quiz.id}/simulate`, { method: "POST" });
+              await refresh();
+            }}
+            title="Simulated students hold hidden misconceptions the agents can't see"
+          >
+            {simulated ? (followup ? "Simulate students reading help and answering" : `Simulate ${simulated} students answering`) : "Add 30 simulated students and answer"}
+          </ActionButton>
+          <ActionButton
+            disabled={quiz.submitted === 0}
+            working="Closing…"
+            onAct={async () => {
+              await api(`/quizzes/${quiz.id}/close`, { method: "POST" });
+              await refresh();
+            }}
+          >
+            {followup ? "Close the follow-up and measure" : "Close the quiz and start the agents"}
+          </ActionButton>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ---------- a misconception ----------
+
+function MisHead({ mis, view }: { mis: Misconception; view: LessonView }) {
+  const status = mis.status === "resolved" ? "Fixed" : mis.status === "escalated" ? "Needs you" : "Open";
+  return (
+    <header className="fx-head">
+      <div className="fx-count" title="Students whose answers show this mistake">
+        <strong>{mis.affected}</strong>
+        <span>of {view.class_size}</span>
+      </div>
+      <div className="fx-what">
+        <h3 dir="auto">{mis.label}</h3>
+        {mis.analysis && (
+          <p className="fx-why" dir="auto">
+            {mis.analysis.finding.replace(/`/g, "")}
+          </p>
+        )}
+      </div>
+      {mis.history.length > 0 ? (
+        <div className="fx-move">
+          <span className="before-num">{pct(mis.baseline)}</span>
+          <span aria-hidden="true">→</span>
+          <span className="after-num">{pct(mis.mastery)}</span>
+          <span className={`pill ${mis.status}`}>{status}</span>
+        </div>
+      ) : (
+        <span className={`pill ${mis.status}`}>{status}</span>
+      )}
+    </header>
+  );
+}
+
+function MisDetails({ mis, view }: { mis: Misconception; view: LessonView }) {
+  const main = view.quizzes.find((q) => q.kind === "main")!;
+  const number = (qid: string) => main.questions.findIndex((q) => q.id === qid) + 1;
+  return (
+    <details className="fx-more">
+      <summary>Evidence</summary>
+      <p dir="auto">{mis.description}</p>
+      {mis.history.length > 0 && (
+        <ul className="rounds">
+          {mis.history.map((h) => (
+            <li key={h.round} className={h.worked ? "worked" : "missed"}>
+              Round {h.round}, {approachName(h.approach).toLowerCase()}: {pct(h.before)} to {pct(h.after)}. <strong>{h.worked ? "Worked." : "Not enough."}</strong>
             </li>
+          ))}
+        </ul>
+      )}
+      {mis.signals.map((signal, i) => {
+        const question = main.questions.find((q) => q.id === signal.question_id);
+        if (!question) return null;
+        const stat = main.stats?.find((s) => s.id === question.id);
+        return <QuestionCard key={i} number={number(question.id)} question={{ ...question, trap_index: signal.option }} counts={stat?.option_counts} total={stat?.n} trapLabel="This mistake" />;
+      })}
+      {mis.active.length > 0 && <p className="muted">Still struggling: {mis.active.map((s) => s.name).join(", ")}.</p>}
+    </details>
+  );
+}
+
+/** The slide that caused the mistake, as the teacher made it. */
+function BlamedSlide({ mis, view }: { mis: Misconception; view: LessonView }) {
+  const position = mis.analysis?.slide_positions[0];
+  const slide = position ? originalAt(view, position) : undefined;
+  if (!slide) return null;
+  const others = mis.analysis!.slide_positions.slice(1);
+  return (
+    <figure className="fx-fig">
+      <SlideImg path={slidePath(view, slide)} alt={`Your slide ${position}`} ratio={view.deck.ratio} />
+      <figcaption>
+        <strong>Your slide {position}</strong>
+        <span>
+          {gapName(mis.analysis!.gap)}
+          {others.length > 0 ? `. Also slide${others.length > 1 ? "s" : ""} ${others.join(", ")}` : ""}
+        </span>
+      </figcaption>
+    </figure>
+  );
+}
+
+/** Misconceptions outside the approval step: what was found and where it stands. */
+function Diagnosis({ view, exclude = [], title = "What the class got wrong", compact = false }: { view: LessonView; exclude?: number[]; title?: string; compact?: boolean }) {
+  const list = view.misconceptions.filter((m) => !exclude.includes(m.id));
+  if (list.length === 0) return null;
+  return (
+    <section>
+      <h2 className="section-title">{title}</h2>
+      {list.map((mis) => {
+        const added = view.slides.find((s) => s.origin === "agent" && s.misconception_id === mis.id);
+        return (
+          <article key={mis.id} className={`fx status-${mis.status}`}>
+            <MisHead mis={mis} view={view} />
+            <div className="fx-slides" hidden={compact}>
+              <BlamedSlide mis={mis} view={view} />
+              {added && (
+                <>
+                  <span className="fx-arrow" aria-hidden="true">→</span>
+                  <figure className="fx-fig new">
+                    <SlideImg path={slidePath(view, added)} alt={`New slide ${added.position}`} ratio={view.deck.ratio} />
+                    <figcaption>
+                      <strong>New slide {added.position}</strong>
+                      <span>Added after your approval</span>
+                    </figcaption>
+                  </figure>
+                </>
+              )}
+            </div>
+            <MisDetails mis={mis} view={view} />
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+// ---------- approvals ----------
+
+const KIND_NAME: Record<string, string> = { slide: "New slide", help: "Help for students", followup_quiz: "Follow-up quiz", reorder: "Slide order" };
+
+function ProposalItem({ proposal, view, refresh, readOnly }: { proposal: Proposal; view: LessonView; refresh: () => Promise<void>; readOnly: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [draft, setDraft] = useState<any>(proposal.payload);
+  useEffect(() => {
+    if (!editing) setDraft(proposal.payload);
+  }, [proposal.payload, editing]);
+  const mis = view.misconceptions.find((m) => m.id === proposal.misconception_id);
+  const payload = proposal.payload;
+  const pending = proposal.status === "pending" && !readOnly;
+  const act = async (path: string, json?: unknown) => {
+    await api(`/proposals/${proposal.id}/${path}`, { method: "POST", json });
+    await refresh();
+  };
+  const label = (id: number | undefined) => view.misconceptions.find((m) => m.id === id)?.label;
+  const anchor = view.slides.find((s) => s.id === payload.anchor_slide_id);
+  const isSlide = proposal.kind === "slide";
+  const summary =
+    proposal.kind === "help"
+      ? `${mis && pending ? `${mis.active.length} students · ` : ""}${approachName(payload.approach)} · 3 practice questions`
+      : proposal.kind === "followup_quiz"
+        ? `${payload.questions.length} questions · ${payload.audience === "class" ? "whole class" : "students still struggling"}`
+        : proposal.kind === "reorder"
+          ? "A new order for your slides"
+          : "";
+
+  const state = (
+    <>
+      {proposal.revision > 1 && <span className="meta">Rewrite {proposal.revision - 1}</span>}
+      {proposal.edited ? <span className="meta">Edited by you</span> : null}
+      {proposal.status === "approved" && <span className="pill resolved">Approved</span>}
+      {proposal.status === "rejected" && <span className="pill">Dropped</span>}
+      {proposal.status === "revising" && <span className="pill marker">Being rewritten…</span>}
+    </>
+  );
+
+  const actions = pending && (
+    <div className="pi-actions">
+      {editing ? (
+        <>
+          <ActionButton
+            working="Saving…"
+            onAct={async () => {
+              await api(`/proposals/${proposal.id}`, { method: "PATCH", json: { payload: draft } });
+              setEditing(false);
+              await refresh();
+            }}
+          >
+            Save edits
+          </ActionButton>
+          <button className="btn quiet" onClick={() => setEditing(false)}>
+            Cancel
+          </button>
+        </>
+      ) : sending ? (
+        <div className="send-back">
+          <label className="field">
+            <span>What should change?</span>
+            <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Use a real-life example, and keep it shorter." autoFocus dir="auto" />
+          </label>
+          <div className="row">
+            <ActionButton
+              disabled={!note.trim()}
+              working="Sending…"
+              onAct={async () => {
+                await act("send-back", { note });
+                setSending(false);
+                setNote("");
+              }}
+            >
+              Send back for a rewrite
+            </ActionButton>
+            <button className="btn quiet" onClick={() => setSending(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <ActionButton onAct={() => act("approve")} working="Approving…">
+            Approve
+          </ActionButton>
+          {proposal.kind !== "reorder" && (
+            <button
+              className="btn ghost"
+              onClick={() => {
+                setEditing(true);
+                setOpen(true);
+              }}
+            >
+              Edit
+            </button>
+          )}
+          {proposal.kind !== "reorder" && (
+            <button className="btn ghost" onClick={() => setSending(true)}>
+              Send back with a note
+            </button>
+          )}
+          {proposal.kind !== "followup_quiz" && (
+            <ActionButton kind="quiet" onAct={() => act("drop")}>
+              Drop
+            </ActionButton>
+          )}
+        </>
+      )}
+    </div>
+  );
+
+  if (isSlide)
+    return (
+      <div className={`pi pi-slide p-${proposal.status}`}>
+        {editing ? (
+          <div className="form">
+            <label className="field">
+              <span>Slide title</span>
+              <input type="text" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} dir="auto" />
+            </label>
+            <label className="field">
+              <span>Slide text (markdown)</span>
+              <textarea rows={6} value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} dir="auto" />
+            </label>
+            {draft.steps?.length > 0 && (
+              <label className="check">
+                <input type="checkbox" checked onChange={() => setDraft({ ...draft, steps: [] })} /> Keep the diagram
+              </label>
+            )}
+          </div>
+        ) : (
+          <figure className="fx-fig new">
+            <SlideImg path={`/proposals/${proposal.id}/preview.png?v=${proposal.revision}.${stamp(payload)}`} alt={`New slide: ${payload.title}`} ratio={view.deck.ratio} />
+            <figcaption>
+              <strong>New slide</strong>
+              <span>{anchor ? `Goes in before slide ${anchor.position}` : "Goes at the end"}</span>
+              {state}
+            </figcaption>
+          </figure>
+        )}
+        {proposal.teacher_note && proposal.status !== "approved" && <p className="note-back">Your note: {proposal.teacher_note}</p>}
+        {actions}
+      </div>
+    );
+
+  return (
+    <div className={`pi pi-row p-${proposal.status} ${open ? "open" : ""}`}>
+      <div className="pi-line">
+        <button className="pi-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+          <span className="caret" aria-hidden="true" />
+          <span className="kind">{KIND_NAME[proposal.kind]}</span>
+          <span className="pi-title" dir="auto">
+            {proposal.kind === "help" ? payload.headline : summary}
+          </span>
+          {proposal.kind === "help" && <span className="meta">{summary}</span>}
+        </button>
+        {state}
+        {pending && !open && !sending && (
+          <ActionButton onAct={() => act("approve")} working="Approving…">
+            Approve
+          </ActionButton>
+        )}
+      </div>
+      {open && (
+        <div className="pi-body">
+          {proposal.kind === "help" &&
+            (editing ? (
+              <div className="form">
+                <label className="field">
+                  <span>Headline</span>
+                  <input type="text" value={draft.headline} onChange={(e) => setDraft({ ...draft, headline: e.target.value })} dir="auto" />
+                </label>
+                <label className="field">
+                  <span>Explanation (markdown)</span>
+                  <textarea rows={10} value={draft.explanation} onChange={(e) => setDraft({ ...draft, explanation: e.target.value })} dir="auto" />
+                </label>
+                <QuestionEditor fixedCount questions={draft.practice.map((q: any, i: number) => ({ ...q, id: `p${i}`, type: "mcq" }))} onChange={(next) => setDraft({ ...draft, practice: next })} />
+              </div>
+            ) : (
+              <>
+                <div className="help-preview">
+                  <h4 dir="auto">{payload.headline}</h4>
+                  <Markdown text={payload.explanation} />
+                </div>
+                <div className="q-list">
+                  {payload.practice.map((q: any, i: number) => (
+                    <QuestionCard key={i} number={i + 1} question={{ ...q, id: `p${i}`, type: "mcq" }} />
+                  ))}
+                </div>
+              </>
+            ))}
+          {proposal.kind === "followup_quiz" &&
+            (editing ? (
+              <QuestionEditor fixedCount questions={draft.questions} onChange={(next) => setDraft({ ...draft, questions: next })} />
+            ) : (
+              <div className="q-list">
+                {payload.questions.map((q: Question, i: number) => (
+                  <div key={q.id}>
+                    <QuestionCard number={i + 1} question={q} trapLabel="Still has the mistake" />
+                    {label(q.target) && (
+                      <p className="checks" dir="auto">
+                        Checks: {label(q.target)}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ))}
+          {proposal.kind === "reorder" && (
+            <>
+              <p className="where" dir="auto">
+                {payload.reason}
+              </p>
+              <ol className="order">
+                {payload.order.map((slideId: number) => {
+                  const slide = view.slides.find((s) => s.id === slideId);
+                  return <li key={slideId}>{slide ? `${slide.title} (was slide ${slide.position})` : "Slide"}</li>;
+                })}
+              </ol>
+            </>
+          )}
+          {proposal.teacher_note && proposal.status !== "approved" && <p className="note-back">Your note: {proposal.teacher_note}</p>}
+        </div>
+      )}
+      {(open || sending) && actions}
+    </div>
+  );
+}
+
+function Approvals({ view, refresh }: { view: LessonView; refresh: () => Promise<void> }) {
+  const round = view.lesson.round;
+  const current = view.proposals.filter((p) => p.round === round);
+  const pending = current.filter((p) => p.status === "pending");
+  const revising = current.some((p) => p.status === "revising");
+  const groups = view.misconceptions.map((mis) => ({ mis, items: current.filter((p) => p.misconception_id === mis.id) })).filter((g) => g.items.length > 0);
+  const rest = current.filter((p) => p.misconception_id === null);
+  return (
+    <section className="approvals">
+      <div className="approvals-head">
+        <div>
+          <h2>
+            {pending.length} draft{pending.length === 1 ? "" : "s"} for you to check
+          </h2>
+          <p className="muted">{round === 1 ? "Nothing reaches students until you approve it." : `Round ${round}: a different explanation for the students round ${round - 1} didn't reach.`}</p>
+        </div>
+        <ActionButton
+          disabled={pending.length === 0 || revising}
+          working="Approving…"
+          onAct={async () => {
+            await api(`/lessons/${view.lesson.id}/approve-all`, { method: "POST" });
+            await refresh();
+          }}
+        >
+          Approve all {pending.length}
+        </ActionButton>
+      </div>
+      {groups.map(({ mis, items }) => {
+        const slide = items.find((p) => p.kind === "slide");
+        return (
+          <article key={mis.id} className={`fx status-${mis.status}`}>
+            <MisHead mis={mis} view={view} />
+            <div className="fx-slides">
+              <BlamedSlide mis={mis} view={view} />
+              {slide && (
+                <>
+                  <span className="fx-arrow" aria-hidden="true">→</span>
+                  <ProposalItem key={`${slide.id}-${slide.revision}`} proposal={slide} view={view} refresh={refresh} readOnly={false} />
+                </>
+              )}
+            </div>
+            {items
+              .filter((p) => p.kind !== "slide")
+              .map((proposal) => (
+                <ProposalItem key={`${proposal.id}-${proposal.revision}`} proposal={proposal} view={view} refresh={refresh} readOnly={false} />
+              ))}
+            <MisDetails mis={mis} view={view} />
+          </article>
+        );
+      })}
+      {rest.length > 0 && (
+        <article className="fx">
+          {rest.map((proposal) => (
+            <ProposalItem key={`${proposal.id}-${proposal.revision}`} proposal={proposal} view={view} refresh={refresh} readOnly={false} />
+          ))}
+        </article>
+      )}
+    </section>
+  );
+}
+
+// ---------- report ----------
+
+function DeckDownloads({ view }: { view: LessonView }) {
+  const added = view.slides.some((s) => s.origin === "agent");
+  const name = `${view.lesson.title}${added ? " (updated)" : ""}`;
+  return (
+    <>
+      <ActionButton kind={added ? "primary" : "ghost"} working="Preparing…" onAct={() => download(`/lessons/${view.lesson.id}/slides.pdf`, `${name}.pdf`)}>
+        {added ? "Download the updated slides" : "Download the slides"}
+      </ActionButton>
+      <ActionButton kind="ghost" working="Preparing…" onAct={() => download(`/lessons/${view.lesson.id}/slides.pptx`, `${name}.pptx`)}>
+        As PowerPoint
+      </ActionButton>
+    </>
+  );
+}
+
+function ReportView({ view }: { view: LessonView }) {
+  const report = view.lesson.report!;
+  const added = view.slides.filter((s) => s.origin === "agent");
+  return (
+    <section className="panel report">
+      <div className="rp-top">
+        <h2>
+          Loop closed in {report.rounds} round{report.rounds === 1 ? "" : "s"}
+        </h2>
+        <div className="row no-print">
+          <DeckDownloads view={view} />
+          <button className="btn ghost" onClick={() => window.print()}>
+            Print the report
+          </button>
+        </div>
+      </div>
+      {report.items.length > 0 && <ImprovementChart items={report.items.map((i) => ({ label: i.label, before: i.baseline, after: i.final }))} />}
+      <p className="rp-summary" dir="auto">
+        {report.summary}
+      </p>
+      {added.length > 0 && (
+        <>
+          <h3>What changed in your deck</h3>
+          <div className="rp-pairs">
+            {added.map((slide) => {
+              const mis = view.misconceptions.find((m) => m.id === slide.misconception_id);
+              return (
+                <div key={slide.id} className="rp-pair">
+                  {mis && <BlamedSlide mis={mis} view={view} />}
+                  <span className="fx-arrow" aria-hidden="true">→</span>
+                  <figure className="fx-fig new">
+                    <SlideImg path={slidePath(view, slide)} alt={`New slide ${slide.position}`} ratio={view.deck.ratio} />
+                    <figcaption>
+                      <strong>New slide {slide.position}</strong>
+                      {mis && (
+                        <span>
+                          <span className="before-num">{pct(mis.baseline)}</span> → <span className="after-num">{pct(mis.mastery)}</span> understand it
+                        </span>
+                      )}
+                    </figcaption>
+                  </figure>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+      {report.struggling.length > 0 ? (
+        <div className="struggling">
+          <h3>
+            {report.struggling.length} student{report.struggling.length === 1 ? "" : "s"} to follow up with
+          </h3>
+          <ul>
+            {report.struggling.map((s) => (
+              <li key={s.id}>
+                <strong>{s.name}</strong>
+                <span dir="auto">{s.misconceptions.join("; ")}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        report.items.length > 0 && <p className="notice good">Every student who had a misconception has fixed it.</p>
+      )}
+      {report.items.length > 0 && (
+        <details className="fx-more">
+          <summary>Round by round</summary>
+          <table className="report-table">
+            <thead>
+              <tr>
+                <th>Misconception</th>
+                <th>Before</th>
+                <th>After</th>
+                <th>Rounds</th>
+                <th>What worked</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.items.map((item) => {
+                const worked = item.history.find((h) => h.worked);
+                return (
+                  <tr key={item.id}>
+                    <td dir="auto">
+                      <strong>{item.label}</strong>
+                    </td>
+                    <td className="before-num">{pct(item.baseline)}</td>
+                    <td className="after-num">{pct(item.final)}</td>
+                    <td>{item.history.length}</td>
+                    <td>{worked ? `${approachName(worked.approach)}, round ${worked.round}` : "Nothing yet"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </details>
+      )}
+    </section>
+  );
+}
+
+// ---------- tabs ----------
+
+function SlidesTab({ view }: { view: LessonView }) {
+  const added = view.slides.filter((s) => s.origin === "agent").length;
+  const [which, setWhich] = useState<"after" | "before">("after");
+  const flagged = new Map<number, string[]>();
+  view.misconceptions.forEach((m) => m.analysis?.slide_positions.forEach((p) => flagged.set(p, [...(flagged.get(p) ?? []), m.label])));
+  const shown = which === "after" ? view.slides : view.slides.filter((s) => s.origin !== "agent");
+  let original = 0;
+  return (
+    <div>
+      <div className="row between deck-bar">
+        {added > 0 ? (
+          <div className="seg" role="tablist" aria-label="Which deck">
+            <button role="tab" aria-selected={which === "after"} className={which === "after" ? "on" : ""} onClick={() => setWhich("after")}>
+              Updated deck ({view.slides.length})
+            </button>
+            <button role="tab" aria-selected={which === "before"} className={which === "before" ? "on" : ""} onClick={() => setWhich("before")}>
+              Your original ({view.slides.length - added})
+            </button>
+          </div>
+        ) : (
+          <p className="muted">{view.slides.length} slides</p>
+        )}
+        <div className="row">
+          <DeckDownloads view={view} />
+        </div>
+      </div>
+      <div className="deck-grid">
+        {shown.map((slide, index) => {
+          const isOriginal = slide.origin !== "agent";
+          if (isOriginal) original += 1;
+          const causes = isOriginal ? flagged.get(original) : undefined;
+          const mis = view.misconceptions.find((m) => m.id === slide.misconception_id);
+          return (
+            <figure key={slide.id} className={`deck-slide ${isOriginal ? "" : "agent"} ${causes ? "flagged" : ""}`}>
+              <SlideImg
+                path={slidePath(view, slide, true)}
+                alt={`Slide ${index + 1}: ${slide.title}`}
+                ratio={view.deck.ratio}
+                badge={!isOriginal ? <span className="deck-badge new">New</span> : undefined}
+              />
+              <figcaption dir="auto">
+                <span className="deck-n">{index + 1}</span>
+                {!isOriginal && mis ? `Fixes: ${mis.label}` : causes ? <span className="deck-cause">Linked to: {causes.join("; ")}</span> : slide.title}
+              </figcaption>
+            </figure>
           );
         })}
-      </ul>
-    </section>
+      </div>
+    </div>
   );
 }
 
@@ -160,7 +788,7 @@ function QuizSetup({ view, refresh }: { view: LessonView; refresh: () => Promise
   return (
     <section className="panel">
       <h2>{quiz ? "Review the quiz" : "Add the quiz"}</h2>
-      {!quiz && <p className="muted">{view.slides.length} slides are in. The quiz is what the agents learn from, so wrong options that reflect real mistakes work best.</p>}
+      {!quiz && <p className="muted">{view.slides.length} slides are in.</p>}
       {!quiz && (
         <>
           <div className="seg" role="tablist">
@@ -183,7 +811,7 @@ function QuizSetup({ view, refresh }: { view: LessonView; refresh: () => Promise
             </div>
           ) : (
             <>
-              <p className="muted">Paste it in any layout, or upload the file. Questions, options and the answer key are picked out for you to check.</p>
+              <p className="muted">Paste it in any layout, or upload the file.</p>
               <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)} dir="auto" placeholder={"1. How many times does range(4) loop?\n   a) 3   b) 4   c) 5\n   Answer: b"} />
               <div className="row">
                 <label className="file-pick">
@@ -208,7 +836,7 @@ function QuizSetup({ view, refresh }: { view: LessonView; refresh: () => Promise
       )}
       {quiz && draft && (
         <>
-          <p className="muted">Check every answer key before opening. You can't edit the quiz once students can see it.</p>
+          <p className="muted">Check the answer keys. The quiz can't be edited once it is open.</p>
           <label className="field">
             <span>Quiz title</span>
             <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} dir="auto" />
@@ -232,556 +860,6 @@ function QuizSetup({ view, refresh }: { view: LessonView; refresh: () => Promise
         </>
       )}
     </section>
-  );
-}
-
-// ---------- step: a quiz is open ----------
-
-function QuizOpen({ view, quiz, refresh }: { view: LessonView; quiz: Quiz; refresh: () => Promise<void> }) {
-  const followup = quiz.kind === "followup";
-  const simulated = view.students.filter((s) => s.simulated).length;
-  const helped = new Set(view.students.filter((s) => s.practice_total > 0).map((s) => s.id)).size;
-  return (
-    <section className="panel next">
-      <h2>{followup ? `Follow-up quiz is open (round ${quiz.round})` : "The quiz is open"}</h2>
-      <p>
-        <strong className="big-num">
-          {quiz.submitted} of {quiz.expected || "0"}
-        </strong>{" "}
-        {quiz.audience ? "students still struggling have answered." : "students have answered."}{" "}
-        {followup && helped > 0 && <>{helped} students have personal help and practice waiting.</>}
-      </p>
-      <p className="muted">
-        Students join at <code className="code">{window.location.origin}/join</code> with class code <code className="code">{view.course.code}</code>.
-      </p>
-      <div className="row">
-        <ActionButton
-          kind="ghost"
-          working="Simulating…"
-          onAct={async () => {
-            await api(`/quizzes/${quiz.id}/simulate`, { method: "POST" });
-            await refresh();
-          }}
-          title="Simulated students hold hidden misconceptions the agents can't see"
-        >
-          {simulated ? (followup ? "Simulate students reading help and answering" : `Simulate ${simulated} students answering`) : "Add 30 simulated students and answer"}
-        </ActionButton>
-        <ActionButton
-          disabled={quiz.submitted === 0}
-          working="Closing…"
-          onAct={async () => {
-            await api(`/quizzes/${quiz.id}/close`, { method: "POST" });
-            await refresh();
-          }}
-        >
-          {followup ? "Close the follow-up and measure" : "Close the quiz and start the agents"}
-        </ActionButton>
-      </div>
-      {quiz.submitted === 0 && <p className="hint">Closing needs at least one answer.</p>}
-    </section>
-  );
-}
-
-// ---------- diagnosis ----------
-
-function Diagnosis({ view, exclude = [], title = "What the class got wrong, and why" }: { view: LessonView; exclude?: number[]; title?: string }) {
-  const main = view.quizzes.find((q) => q.kind === "main")!;
-  const number = (qid: string) => main.questions.findIndex((q) => q.id === qid) + 1;
-  const list = view.misconceptions.filter((m) => !exclude.includes(m.id));
-  if (list.length === 0) return null;
-  return (
-    <section>
-      <h2 className="section-title">{title}</h2>
-      <div className="mis-list">
-        {list.map((mis) => (
-          <MisconceptionCard key={mis.id} mis={mis} view={view} number={number} main={main} />
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function MisconceptionCard({ mis, view, number, main }: { mis: Misconception; view: LessonView; number: (qid: string) => number; main: Quiz }) {
-  const [open, setOpen] = useState(false);
-  const status = mis.status === "resolved" ? "Fixed" : mis.status === "escalated" ? "Needs you" : "Open";
-  return (
-    <article className={`mis status-${mis.status}`}>
-      <header>
-        <div>
-          <h3 dir="auto">{mis.label}</h3>
-          <Markdown text={mis.description} className="mis-desc" />
-        </div>
-        <span className={`pill ${mis.status}`}>{status}</span>
-      </header>
-      <div className="mis-facts">
-        <div>
-          <span className="fact-label">Students</span>
-          <strong>
-            {mis.affected} of {view.class_size}
-          </strong>
-          {mis.history.length > 0 && <span className="muted"> ({mis.active.length} still)</span>}
-        </div>
-        <div>
-          <span className="fact-label">Seen in</span>
-          <span className="chips">
-            {[...new Set(mis.signals.map((s) => s.question_id))].map((qid) => (
-              <span key={qid} className="chip">
-                Q{number(qid)}
-              </span>
-            ))}
-          </span>
-        </div>
-        {mis.analysis && (
-          <div>
-            <span className="fact-label">Cause in the slides</span>
-            <span className="chips">
-              {mis.analysis.slide_positions.map((p) => (
-                <span key={p} className="chip on-slide">
-                  Slide {p}
-                </span>
-              ))}
-              <span className="gap">{gapName(mis.analysis.gap)}</span>
-            </span>
-          </div>
-        )}
-      </div>
-      {mis.analysis && (
-        <Markdown text={mis.analysis.finding} className="finding" />
-      )}
-      <div className="mis-measure">
-        <div className="measure-nums">
-          <span>
-            Understood by <strong className="before-num">{pct(mis.baseline)}</strong>
-          </span>
-          {mis.history.length > 0 && (
-            <span>
-              now <strong className="after-num">{pct(mis.mastery)}</strong>
-            </span>
-          )}
-        </div>
-        <BeforeAfter before={mis.baseline} after={mis.mastery} steps={mis.history.slice(0, -1).map((h) => h.after)} />
-        {mis.history.length > 0 && (
-          <ul className="rounds">
-            {mis.history.map((h) => (
-              <li key={h.round} className={h.worked ? "worked" : "missed"}>
-                Round {h.round}, {approachName(h.approach).toLowerCase()}: {pct(h.before)} to {pct(h.after)}. {h.fixed} recovered, {h.still} still struggling.{" "}
-                <strong>{h.worked ? "Worked." : "Not enough."}</strong>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <button className="btn quiet small" onClick={() => setOpen(!open)} aria-expanded={open}>
-        {open ? "Hide the evidence" : "Show the evidence"}
-      </button>
-      {open && (
-        <div className="evidence">
-          {mis.signals.map((signal, i) => {
-            const question = main.questions.find((q) => q.id === signal.question_id);
-            if (!question) return null;
-            const stat = main.stats?.find((s) => s.id === question.id);
-            return (
-              <QuestionCard
-                key={i}
-                number={number(question.id)}
-                question={{ ...question, trap_index: signal.option }}
-                counts={stat?.option_counts}
-                total={stat?.n}
-                trapLabel="This misconception"
-              />
-            );
-          })}
-          {mis.active.length > 0 && (
-            <p className="muted">
-              Still struggling: {mis.active.map((s) => s.name).join(", ")}.
-            </p>
-          )}
-        </div>
-      )}
-    </article>
-  );
-}
-
-// ---------- approvals ----------
-
-const KIND_NAME: Record<string, string> = { slide: "New slide", help: "Help for students", followup_quiz: "Follow-up quiz", reorder: "Slide order" };
-
-function ProposalCard({ proposal, view, refresh, readOnly }: { proposal: Proposal; view: LessonView; refresh: () => Promise<void>; readOnly: boolean }) {
-  const [editing, setEditing] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [note, setNote] = useState("");
-  const [draft, setDraft] = useState<any>(proposal.payload);
-  const [showPractice, setShowPractice] = useState(false);
-  useEffect(() => {
-    if (!editing) setDraft(proposal.payload);
-  }, [proposal.payload, editing]);
-  const mis = view.misconceptions.find((m) => m.id === proposal.misconception_id);
-  const payload = proposal.payload;
-  const act = async (path: string, json?: unknown) => {
-    await api(`/proposals/${proposal.id}/${path}`, { method: "POST", json });
-    await refresh();
-  };
-  const label = (id: number | undefined) => view.misconceptions.find((m) => m.id === id)?.label;
-  const before = payload.insert_before as number;
-  const anchor = view.slides.find((s) => s.id === payload.anchor_slide_id);
-
-  return (
-    <article className={`proposal p-${proposal.status} k-${proposal.kind}`}>
-      <header>
-        <span className="kind">{KIND_NAME[proposal.kind]}</span>
-        {mis && (
-          <span className="for" dir="auto">
-            for “{mis.label}”
-          </span>
-        )}
-        <span className="grow" />
-        {proposal.revision > 1 && <span className="meta">Rewrite {proposal.revision - 1}</span>}
-        {proposal.edited ? <span className="meta">Edited by you</span> : null}
-        {proposal.status === "approved" && <span className="pill resolved">Approved</span>}
-        {proposal.status === "rejected" && <span className="pill">Dropped</span>}
-        {proposal.status === "revising" && <span className="pill marker">Being rewritten…</span>}
-      </header>
-
-      {proposal.kind === "slide" &&
-        (editing ? (
-          <div className="form">
-            <label className="field">
-              <span>Slide title</span>
-              <input type="text" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} dir="auto" />
-            </label>
-            <label className="field">
-              <span>Slide text (markdown)</span>
-              <textarea rows={9} value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} dir="auto" />
-            </label>
-          </div>
-        ) : (
-          <>
-            <p className="where">{anchor ? `Goes in before “${anchor.title}”` : `Goes at the end of the deck${before ? "" : ""}`}</p>
-            <div className="slide-preview">
-              <h4 dir="auto">{payload.title}</h4>
-              <Markdown text={payload.body} />
-            </div>
-          </>
-        ))}
-
-      {proposal.kind === "help" &&
-        (editing ? (
-          <div className="form">
-            <label className="field">
-              <span>Headline</span>
-              <input type="text" value={draft.headline} onChange={(e) => setDraft({ ...draft, headline: e.target.value })} dir="auto" />
-            </label>
-            <label className="field">
-              <span>Explanation (markdown)</span>
-              <textarea rows={10} value={draft.explanation} onChange={(e) => setDraft({ ...draft, explanation: e.target.value })} dir="auto" />
-            </label>
-            <QuestionEditor fixedCount questions={draft.practice.map((q: any, i: number) => ({ ...q, id: `p${i}`, type: "mcq" }))} onChange={(next) => setDraft({ ...draft, practice: next })} />
-          </div>
-        ) : (
-          <>
-            <p className="where">
-              Goes to {mis ? (proposal.status === "pending" || proposal.status === "revising" ? mis.active.length : "the") : ""} students who made this mistake. Approach:{" "}
-              <strong>{approachName(payload.approach)}</strong>. {payload.approach_reason}
-            </p>
-            <div className="help-preview">
-              <h4 dir="auto">{payload.headline}</h4>
-              <Markdown text={payload.explanation} />
-            </div>
-            <button className="btn quiet small" onClick={() => setShowPractice(!showPractice)} aria-expanded={showPractice}>
-              {showPractice ? "Hide the 3 practice questions" : "Show the 3 practice questions"}
-            </button>
-            {showPractice && (
-              <div className="q-list">
-                {payload.practice.map((q: any, i: number) => (
-                  <QuestionCard key={i} number={i + 1} question={{ ...q, id: `p${i}`, type: "mcq" }} />
-                ))}
-              </div>
-            )}
-          </>
-        ))}
-
-      {proposal.kind === "followup_quiz" &&
-        (editing ? (
-          <QuestionEditor fixedCount questions={draft.questions} onChange={(next) => setDraft({ ...draft, questions: next })} />
-        ) : (
-          <>
-            <p className="where">
-              {payload.questions.length} questions for {payload.audience === "class" ? "the whole class" : "the students still struggling"}. Each one checks a misconception: a student who still
-              holds it picks the marked answer.
-            </p>
-            <div className="q-list">
-              {payload.questions.map((q: Question, i: number) => (
-                <div key={q.id}>
-                  <QuestionCard number={i + 1} question={q} />
-                  {label(q.target) && (
-                    <p className="checks" dir="auto">
-                      Checks: {label(q.target)}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          </>
-        ))}
-
-      {proposal.kind === "reorder" && (
-        <>
-          <p className="where" dir="auto">
-            {payload.reason}
-          </p>
-          <ol className="order">
-            {payload.order.map((slideId: number) => {
-              const slide = view.slides.find((s) => s.id === slideId);
-              return <li key={slideId}>{slide ? `${slide.title} (was slide ${slide.position})` : "Slide"}</li>;
-            })}
-          </ol>
-        </>
-      )}
-
-      {proposal.teacher_note && proposal.status !== "approved" && <p className="note-back">Your note: {proposal.teacher_note}</p>}
-
-      {!readOnly && proposal.status === "pending" && (
-        <footer>
-          {editing ? (
-            <>
-              <ActionButton
-                working="Saving…"
-                onAct={async () => {
-                  await api(`/proposals/${proposal.id}`, { method: "PATCH", json: { payload: draft } });
-                  setEditing(false);
-                  await refresh();
-                }}
-              >
-                Save edits
-              </ActionButton>
-              <button className="btn quiet" onClick={() => setEditing(false)}>
-                Cancel
-              </button>
-            </>
-          ) : sending ? (
-            <div className="send-back">
-              <label className="field">
-                <span>What should change?</span>
-                <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Use a real-life example, and keep it shorter." autoFocus dir="auto" />
-              </label>
-              <div className="row">
-                <ActionButton
-                  disabled={!note.trim()}
-                  working="Sending…"
-                  onAct={async () => {
-                    await act("send-back", { note });
-                    setSending(false);
-                    setNote("");
-                  }}
-                >
-                  Send back for a rewrite
-                </ActionButton>
-                <button className="btn quiet" onClick={() => setSending(false)}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <ActionButton onAct={() => act("approve")} working="Approving…">
-                Approve
-              </ActionButton>
-              {proposal.kind !== "reorder" && (
-                <button className="btn ghost" onClick={() => setEditing(true)}>
-                  Edit
-                </button>
-              )}
-              {proposal.kind !== "reorder" && (
-                <button className="btn ghost" onClick={() => setSending(true)}>
-                  Send back with a note
-                </button>
-              )}
-              {proposal.kind !== "followup_quiz" && (
-                <ActionButton kind="quiet" onAct={() => act("drop")}>
-                  Drop
-                </ActionButton>
-              )}
-            </>
-          )}
-        </footer>
-      )}
-    </article>
-  );
-}
-
-function Approvals({ view, refresh }: { view: LessonView; refresh: () => Promise<void> }) {
-  const round = view.lesson.round;
-  const current = view.proposals.filter((p) => p.round === round);
-  const pending = current.filter((p) => p.status === "pending");
-  const revising = current.some((p) => p.status === "revising");
-  const order = ["slide", "help", "followup_quiz", "reorder"];
-  const sorted = [...current].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
-  const main = view.quizzes.find((q) => q.kind === "main")!;
-  const number = (qid: string) => main.questions.findIndex((q) => q.id === qid) + 1;
-  const groups = view.misconceptions.map((mis) => ({ mis, items: sorted.filter((p) => p.misconception_id === mis.id) })).filter((g) => g.items.length > 0);
-  const rest = sorted.filter((p) => p.misconception_id === null);
-  return (
-    <section className="approvals">
-      <div className="approvals-head">
-        <div>
-          <h2>
-            {pending.length} item{pending.length === 1 ? "" : "s"} waiting for your decision
-          </h2>
-          <p className="muted">
-            {round === 1 ? "The agents drafted these from the diagnosis." : `Round ${round}: new help with a different approach, for the students the last round didn't reach.`} Nothing is sent until every item
-            is approved or dropped.
-          </p>
-        </div>
-        <ActionButton
-          disabled={pending.length === 0 || revising}
-          working="Approving…"
-          onAct={async () => {
-            await api(`/lessons/${view.lesson.id}/approve-all`, { method: "POST" });
-            await refresh();
-          }}
-        >
-          Approve all {pending.length}
-        </ActionButton>
-      </div>
-      {groups.map(({ mis, items }) => (
-        <div key={mis.id} className="fix-group">
-          <MisconceptionCard mis={mis} view={view} number={number} main={main} />
-          <div className="fix-items">
-            <p className="fix-label">The fix the agents drafted for this</p>
-            {items.map((proposal) => (
-              <ProposalCard key={`${proposal.id}-${proposal.revision}`} proposal={proposal} view={view} refresh={refresh} readOnly={false} />
-            ))}
-          </div>
-        </div>
-      ))}
-      {rest.length > 0 && <h2 className="section-title">For the whole {round === 1 ? "class" : "group"}</h2>}
-      {rest.map((proposal) => (
-        <ProposalCard key={`${proposal.id}-${proposal.revision}`} proposal={proposal} view={view} refresh={refresh} readOnly={false} />
-      ))}
-    </section>
-  );
-}
-
-// ---------- report ----------
-
-function ReportView({ view }: { view: LessonView }) {
-  const report = view.lesson.report!;
-  const best = report.items.length ? report.items.reduce((a, b) => (b.final - b.baseline > a.final - a.baseline ? b : a)) : null;
-  return (
-    <section className="panel report">
-      <h2>The loop is closed</h2>
-      {best && (
-        <p className="headline" dir="auto">
-          “{best.label}”: understanding went from <span className="before-num">{pct(best.baseline)}</span> to <span className="after-num">{pct(best.final)}</span>, up{" "}
-          {Math.round((best.final - best.baseline) * 100)} points.
-        </p>
-      )}
-      <p dir="auto">{report.summary}</p>
-      {report.items.length > 0 && <ImprovementChart items={report.items.map((i) => ({ label: i.label, before: i.baseline, after: i.final }))} />}
-      <div className="row no-print">
-        <ActionButton kind="ghost" working="Preparing…" onAct={() => download(`/lessons/${view.lesson.id}/slides.pptx`, `${view.lesson.title} (updated).pptx`)}>
-          Download the updated slides
-        </ActionButton>
-        <button className="btn ghost" onClick={() => window.print()}>
-          Print or save the report
-        </button>
-      </div>
-      {report.items.length > 0 && (
-        <table className="report-table">
-          <thead>
-            <tr>
-              <th>Misconception</th>
-              <th>Before</th>
-              <th>After</th>
-              <th>Rounds</th>
-              <th>What worked</th>
-            </tr>
-          </thead>
-          <tbody>
-            {report.items.map((item) => {
-              const worked = item.history.find((h) => h.worked);
-              return (
-                <tr key={item.id}>
-                  <td dir="auto">
-                    <strong>{item.label}</strong>
-                    {item.slide && <span className="sub">New slide {item.slide.position}: {item.slide.title}</span>}
-                  </td>
-                  <td className="before-num">{pct(item.baseline)}</td>
-                  <td className="after-num">{pct(item.final)}</td>
-                  <td>{item.history.length}</td>
-                  <td>{worked ? `${approachName(worked.approach)}, round ${worked.round}` : "Nothing yet"}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-      {report.struggling.length > 0 ? (
-        <div className="struggling">
-          <h3>
-            {report.struggling.length} student{report.struggling.length === 1 ? " is" : "s are"} still struggling
-          </h3>
-          <ul>
-            {report.struggling.map((s) => (
-              <li key={s.id}>
-                <strong>{s.name}</strong>
-                <span dir="auto">{s.misconceptions.join("; ")}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : (
-        report.items.length > 0 && <p className="notice good">Every student who had a misconception has fixed it.</p>
-      )}
-    </section>
-  );
-}
-
-// ---------- tabs ----------
-
-function SlidesTab({ view }: { view: LessonView }) {
-  const flagged = new Map<number, string[]>();
-  view.misconceptions.forEach((m) => m.analysis?.slide_positions.forEach((p) => flagged.set(p, [...(flagged.get(p) ?? []), m.label])));
-  const added = view.slides.filter((s) => s.origin === "agent").length;
-  // Analyst slide numbers refer to the original deck: count original slides only.
-  let original = 0;
-  return (
-    <div className="slides">
-      <div className="row between">
-        <p className="muted">
-          {view.slides.length} slides{added > 0 ? `, ${added} added by the agents after your approval (highlighted)` : ""}.
-        </p>
-        <ActionButton kind="ghost" working="Preparing…" onAct={() => download(`/lessons/${view.lesson.id}/slides.pptx`, `${view.lesson.title}${added ? " (updated)" : ""}.pptx`)}>
-          Download as PowerPoint
-        </ActionButton>
-      </div>
-      {view.slides.map((slide) => {
-        const isOriginal = slide.origin === "original";
-        if (isOriginal) original += 1;
-        const causes = isOriginal ? flagged.get(original) : undefined;
-        const mis = view.misconceptions.find((m) => m.id === slide.misconception_id);
-        return (
-          <article key={slide.id} className={`slide ${slide.origin === "agent" ? "agent" : ""} ${causes ? "flagged" : ""}`}>
-            <div className="slide-num">{slide.position}</div>
-            <div className="slide-main">
-              <h3 dir="auto">{slide.title}</h3>
-              <Markdown text={slide.body} />
-              {slide.origin === "agent" && (
-                <p className="slide-note added" dir="auto">
-                  Added in round {slide.added_round}
-                  {mis ? ` to fix “${mis.label}”` : ""}
-                </p>
-              )}
-              {causes && (
-                <p className="slide-note cause" dir="auto">
-                  Linked to: {causes.join("; ")}
-                </p>
-              )}
-            </div>
-          </article>
-        );
-      })}
-    </div>
   );
 }
 
@@ -905,6 +983,7 @@ export default function Lesson() {
   const [locked, setLocked] = useState(false);
   const [missing, setMissing] = useState(false);
   const [fast, setFast] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
   const { data: view, error, refresh } = usePolling<LessonView>(
     async () => {
       try {
@@ -985,10 +1064,14 @@ export default function Lesson() {
                 {key === "loop" && pendingCount > 0 && lesson.stage === "approval" && <span className="badge">{pendingCount}</span>}
               </button>
             ))}
+            <button className="btn ghost small log-button" onClick={() => setLogOpen(true)}>
+              {lesson.busy && <span className="dot pulse" />}
+              Agent activity
+            </button>
           </nav>
         </div>
       </div>
-      <main className="wrap wide lesson-grid">
+      <main className="wrap lesson-one">
         <div className="lesson-main">
           {lesson.error && (
             <div className="notice bad" role="alert">
@@ -1010,21 +1093,24 @@ export default function Lesson() {
             <>
               {lesson.stage === "setup" && <QuizSetup view={view} refresh={refresh} />}
               {openQuiz && (lesson.stage === "quiz_open" || lesson.stage === "followup_open") && !lesson.busy && <QuizOpen view={view} quiz={openQuiz} refresh={refresh} />}
-              {lesson.busy && <AgentBoard view={view} />}
+              {lesson.busy && <AgentStrip view={view} />}
               {lesson.stage === "done" && lesson.report && <ReportView view={view} />}
               {lesson.stage === "approval" && !lesson.busy && <Approvals view={view} refresh={refresh} />}
               {lesson.stage === "approval" && lesson.busy && view.proposals.some((p) => p.status === "revising") && <Approvals view={view} refresh={refresh} />}
               <Diagnosis
                 view={view}
                 exclude={lesson.stage === "approval" ? view.proposals.filter((p) => p.round === lesson.round && p.misconception_id !== null).map((p) => p.misconception_id as number) : []}
-                title={lesson.stage === "approval" && lesson.round > 1 ? "Already fixed" : undefined}
+                title={lesson.stage === "approval" ? "Already fixed" : lesson.stage === "done" ? "Each misconception" : undefined}
+                compact={lesson.stage === "done"}
               />
               {past.length > 0 && (
                 <details className="past">
-                  <summary>What you approved earlier ({past.length} items)</summary>
-                  {past.map((proposal) => (
-                    <ProposalCard key={proposal.id} proposal={proposal} view={view} refresh={refresh} readOnly />
-                  ))}
+                  <summary>What you approved earlier ({past.length})</summary>
+                  {past
+                    .filter((p) => p.kind !== "slide")
+                    .map((proposal) => (
+                      <ProposalItem key={proposal.id} proposal={proposal} view={view} refresh={refresh} readOnly />
+                    ))}
                 </details>
               )}
             </>
@@ -1034,8 +1120,17 @@ export default function Lesson() {
           {tab === "students" && <StudentsTab view={view} refresh={refresh} />}
           {tab === "memory" && <MemoryTab view={view} />}
         </div>
-        <Timeline events={view.events} busy={lesson.busy} model={view.model} />
       </main>
+      {logOpen && (
+        <div className="drawer-back" onClick={() => setLogOpen(false)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <button className="btn quiet small drawer-close" onClick={() => setLogOpen(false)}>
+              Close
+            </button>
+            <Timeline events={view.events} busy={lesson.busy} model={view.model} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

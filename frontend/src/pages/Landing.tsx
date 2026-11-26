@@ -2,11 +2,11 @@ import { Link } from "react-router-dom";
 import { Logo } from "../ui";
 
 const STEPS = [
-  { name: "Teach", text: "Upload your slides and a quiz." },
-  { name: "Quiz", text: "Students answer. You close the quiz." },
-  { name: "Diagnose", text: "Agents find the shared mistake and the slide that caused it." },
-  { name: "Fix", text: "They write the missing slide and help for each student. You approve." },
-  { name: "Check", text: "A follow-up quiz measures the fix. If it missed, they try another way." },
+  { name: "Teach", text: "Upload your slides." },
+  { name: "Quiz", text: "Students answer." },
+  { name: "Diagnose", text: "Find the mistake and the slide behind it." },
+  { name: "Fix", text: "A new slide in your deck's style. You approve." },
+  { name: "Check", text: "Re-test. Try another way if it missed." },
 ];
 
 export default function Landing() {
@@ -27,8 +27,7 @@ export default function Landing() {
         <div className="landing-copy">
           <h1>A grade tells you who got it wrong. This tells you why, and fixes it.</h1>
           <p className="lede">
-            After each quiz, a team of AI agents finds the misconception behind the wrong answers, traces it to the slide that caused it, writes the fix, and re-tests the class. Nothing
-            reaches students until you approve it.
+            AI agents find the misconception behind the wrong answers, trace it to your slide, add the missing slide to your deck, and re-test the class. You approve everything.
           </p>
           <div className="landing-actions">
             <Link to="/teach" className="btn primary big">

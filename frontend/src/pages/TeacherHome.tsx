@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, api, setTeacherKey } from "../api";
-import { ActionButton, Logo, usePolling } from "../ui";
+import { ActionButton, Logo, SlideImg, usePolling } from "../ui";
 
 const STAGE: Record<string, string> = {
   setup: "Needs a quiz",
@@ -101,7 +101,7 @@ export default function TeacherHome() {
               <div className="empty">
                 <h2>No lessons yet</h2>
                 <p>
-                  Start with your own slides, or load the demo: a Python loops lesson, a 10-question quiz and a class of 30 simulated students, ready for the agents.
+                  Upload your slides, or load the demo: a real lecture, a quiz and 30 simulated students.
                 </p>
                 <div className="row">
                   <ActionButton onAct={startDemo} working="Setting up…">
@@ -141,6 +141,11 @@ export default function TeacherHome() {
                   {course.lessons.map((lesson: any) => (
                     <li key={lesson.id}>
                       <Link to={`/teach/lesson/${lesson.id}`} className="lesson-row">
+                        {lesson.cover && (
+                          <span className="cover">
+                            <SlideImg path={`/lessons/${lesson.id}/slides/${lesson.cover}.png?w=640`} alt="" zoom={false} ratio={4 / 3} />
+                          </span>
+                        )}
                         <strong>{lesson.title}</strong>
                         <span className={`stage stage-${lesson.stage}`}>{lesson.error ? "Stopped with an error" : lesson.busy ? "Agents working" : (STAGE[lesson.stage] ?? lesson.stage)}</span>
                         {lesson.pending > 0 && <span className="pill marker">{lesson.pending} to approve</span>}

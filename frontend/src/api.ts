@@ -202,6 +202,7 @@ export interface Report {
 }
 
 export interface LessonView {
+  deck: { ratio: number; own: boolean };
   lesson: { id: number; title: string; stage: string; round: number; busy: string | null; error: string | null; threshold: number; report: Report | null };
   course: { id: number; name: string; code: string };
   class_size: number;

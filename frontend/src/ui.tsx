@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { LETTERS, type Question } from "./api";
+import { LETTERS, image, type Question } from "./api";
 
 marked.setOptions({ breaks: true, gfm: true });
 
@@ -252,5 +252,53 @@ export function ImprovementChart({ items }: { items: { label: string; before: nu
         ))}
       </div>
     </figure>
+  );
+}
+
+/** A slide as a picture. Click to see it full size. */
+export function SlideImg({ path, token, alt, ratio = 4 / 3, zoom = true, badge }: { path: string; token?: string; alt: string; ratio?: number; zoom?: boolean; badge?: ReactNode }) {
+  const [url, setUrl] = useState("");
+  const [big, setBig] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setUrl("");
+    setFailed(false);
+    image(path, token).then((next) => live && setUrl(next), () => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [path, token]);
+  useEffect(() => {
+    if (!open) return;
+    image(path.replace("?w=640", ""), token).then(setBig, () => {});
+    const close = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [open]);
+  const picture = url ? <img src={url} alt={alt} /> : <span className="slide-wait">{failed ? "Couldn't load" : ""}</span>;
+  return (
+    <>
+      {zoom ? (
+        <button type="button" className="slide-img" style={{ aspectRatio: String(ratio) }} onClick={() => url && setOpen(true)} aria-label={`${alt}. Open full size`}>
+          {picture}
+          {badge}
+        </button>
+      ) : (
+        <span className="slide-img" style={{ aspectRatio: String(ratio) }}>
+          {picture}
+          {badge}
+        </span>
+      )}
+      {open && (
+        <div className="lightbox" role="dialog" aria-modal="true" aria-label={alt} onClick={() => setOpen(false)}>
+          <img src={big || url} alt={alt} />
+          <button type="button" className="btn ghost" autoFocus>
+            Close
+          </button>
+        </div>
+      )}
+    </>
   );
 }

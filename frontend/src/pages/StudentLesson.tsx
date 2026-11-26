@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { LETTERS, api } from "../api";
-import { ActionButton, Markdown, usePolling } from "../ui";
+import { ActionButton, Markdown, usePolling, SlideImg } from "../ui";
 import { StudentBar } from "./Student";
 
 function TakeQuiz({ quiz, token, refresh }: { quiz: any; token: string; refresh: () => Promise<void> }) {
@@ -302,9 +302,8 @@ export default function StudentLesson() {
               <strong>{newSlides.length}</strong>
             </summary>
             {newSlides.map((slide: any) => (
-              <div key={slide.id} className="slide-preview">
-                <h4 dir="auto">{slide.title}</h4>
-                <Markdown text={slide.body} />
+              <div key={slide.id} className="new-slide">
+                <SlideImg path={`/me/lessons/${data.lesson.id}/slides/${slide.id}.png`} token={token} alt={slide.title} ratio={data.deck?.ratio} />
               </div>
             ))}
           </details>
