@@ -35,9 +35,18 @@ Every model answer is saved under a hash of the exact request (`backend/llm_cach
 
 Simulated students hold hidden misconceptions (`backend/app/sim.py`) that the agents never read; they only see answers. Most students who get help learn; one misconception mostly resists the first approach. So the improvement numbers in the demo show the loop working, not a classroom result.
 
+## Quizzes and assignments, any kind of question
+
+A lesson takes a quiz, an assignment, or both; students answer them as one hand-in with two sections. Sheets can be pasted or uploaded in any layout and are read into three kinds of question: multiple choice, written answer, and code (write a method, a class, a program), each with a model solution the teacher can edit.
+
+- **Marking code:** the Grader traces each different answer against what the question asks, not against the wording of the model solution, and names the mistake in a few words ("pops without putting the items back"). Answers with the same error get the same name, so they group.
+- **Diagnosis:** a misconception can be backed by an option letter in one question and a code mistake in another. The evidence shows the code a student wrote.
+- **Simulated students** hand in code that goes wrong where their hidden belief bites.
+- Follow-up quizzes and practice are multiple choice.
+
 ## The deck stays the teacher's
 
-An uploaded PDF is kept page for page (PowerPoint too, converted through LibreOffice when it is installed). `backend/app/deck.py` reads a theme from it: the background every page shares, where titles sit, text sizes and colours. A slide the agents add is drawn on that theme, with boxed-cell diagrams for sequences, so it looks like part of the deck. The export puts the original pages back untouched with the new slides in place. Pasted text and the built-in demo use Loopwise's own slide look.
+An uploaded PDF is kept page for page (PowerPoint too, converted through LibreOffice when it is installed). `backend/app/deck.py` reads a theme from it: the background every page shares, where titles sit, text sizes and colours. A slide the agents add is drawn on that theme, with boxed-cell diagrams for sequences, so it looks like part of the deck. The export puts the original pages back with the new slides in place, and once a slide has been added every page is renumbered (6 / 26) so the deck counts straight through. Pasted text and the built-in demo use Loopwise's own slide look.
 
 ## How it works
 
@@ -78,4 +87,4 @@ cd backend
 - Scanned PDFs have no text to read. The agents read slide text, not pictures; pictures still show and export as they are.
 - New slides match a deck's background, fonts sizes and colours, not its exact typeface. Diagrams are rows of boxes with pointers; other drawings are not generated.
 - Saved demo answers in the repo are for the built-in lesson. A real deck's answers are saved on first run on your machine.
-- Written (short-answer) questions are graded by the model; multiple choice is exact.
+- Written and code answers are marked by the model reading the code; nothing is compiled or run. Multiple choice is exact.
