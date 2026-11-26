@@ -232,7 +232,18 @@ function MisDetails({ mis, view }: { mis: Misconception; view: LessonView }) {
         const question = main.questions.find((q) => q.id === signal.question_id);
         if (!question) return null;
         const stat = main.stats?.find((s) => s.id === question.id);
-        return <QuestionCard key={i} number={number(question.id)} question={{ ...question, trap_index: signal.option }} counts={stat?.option_counts} total={stat?.n} trapLabel="This mistake" />;
+        const wrong = stat?.wrong_answers?.find((w) => w.text === signal.text);
+        return (
+          <QuestionCard
+            key={i}
+            number={number(question.id)}
+            question={{ ...question, trap_index: signal.option }}
+            counts={stat?.option_counts}
+            total={stat?.n}
+            trapLabel="This mistake"
+            mistake={signal.text ? { label: signal.text, example: signal.example ?? wrong?.example, count: wrong?.count } : undefined}
+          />
+        );
       })}
       {mis.active.length > 0 && <p className="muted">Still struggling: {mis.active.map((s) => s.name).join(", ")}.</p>}
     </details>
@@ -247,7 +258,7 @@ function BlamedSlide({ mis, view }: { mis: Misconception; view: LessonView }) {
   const others = mis.analysis!.slide_positions.slice(1);
   return (
     <figure className="fx-fig">
-      <SlideImg path={slidePath(view, slide)} alt={`Your slide ${position}`} ratio={view.deck.ratio} />
+      <SlideImg path={`${slidePath(view, slide)}?orig=1`} alt={`Your slide ${position}`} ratio={view.deck.ratio} />
       <figcaption>
         <strong>Your slide {position}</strong>
         <span>
@@ -741,7 +752,7 @@ function SlidesTab({ view }: { view: LessonView }) {
           return (
             <figure key={slide.id} className={`deck-slide ${isOriginal ? "" : "agent"} ${causes ? "flagged" : ""}`}>
               <SlideImg
-                path={slidePath(view, slide, true)}
+                path={`${slidePath(view, slide, true)}${which === "before" ? "&orig=1" : ""}`}
                 alt={`Slide ${index + 1}: ${slide.title}`}
                 ratio={view.deck.ratio}
                 badge={!isOriginal ? <span className="deck-badge new">New</span> : undefined}
@@ -758,90 +769,122 @@ function SlidesTab({ view }: { view: LessonView }) {
   );
 }
 
-// ---------- step: add a quiz ----------
+// ---------- step: add the quiz and the assignment ----------
 
-function QuizSetup({ view, refresh }: { view: LessonView; refresh: () => Promise<void> }) {
+const PARTS = [
+  { key: "quiz", name: "Quiz", hint: "Multiple choice, short answers, or code." },
+  { key: "assignment", name: "Assignment", hint: "A practice sheet: write a method, trace, explain." },
+] as const;
+const TYPE_NAME: Record<string, string> = { mcq: "multiple choice", short: "written", code: "code" };
+
+function PartCard({ part, view, questions, onDone }: { part: (typeof PARTS)[number]; view: LessonView; questions: Question[]; onDone: (next: Quiz) => Promise<void> }) {
   const lessonId = view.lesson.id;
-  const quiz = view.quizzes.find((q) => q.kind === "main");
-  const [mode, setMode] = useState<"generate" | "import">("generate");
-  const [count, setCount] = useState(8);
+  const [adding, setAdding] = useState(false);
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const kinds = [...new Set(questions.map((q) => q.type))].map((t) => TYPE_NAME[t]).join(", ");
+  const read = async () => {
+    const form = new FormData();
+    if (file) form.set("file", file);
+    form.set("text", text);
+    form.set("part", part.key);
+    await onDone(await api(`/lessons/${lessonId}/quiz/import`, { form }));
+    setAdding(false);
+    setFile(null);
+    setText("");
+  };
+  return (
+    <div className={`part ${questions.length ? "has" : ""}`}>
+      <div className="part-head">
+        <h3>{part.name}</h3>
+        {questions.length > 0 ? (
+          <span className="pill resolved">
+            {questions.length} question{questions.length === 1 ? "" : "s"} · {kinds}
+          </span>
+        ) : (
+          <span className="muted">{part.hint}</span>
+        )}
+      </div>
+      {adding ? (
+        <>
+          <textarea rows={4} value={text} onChange={(e) => setText(e.target.value)} dir="auto" placeholder="Paste it in any layout, or choose the file" />
+          <div className="row">
+            <label className="file-pick">
+              <input type="file" accept=".pdf,.pptx,.txt,.md" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              {file ? file.name : "Choose a file"}
+            </label>
+            <ActionButton working="Reading it (up to a minute)…" disabled={!file && !text.trim()} onAct={read}>
+              {part.key === "quiz" ? "Read my quiz" : "Read my assignment"}
+            </ActionButton>
+            <button className="btn quiet" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="row">
+          <button className="btn ghost" onClick={() => setAdding(true)}>
+            {questions.length ? "Replace with another file" : part.key === "quiz" ? "I have a quiz" : "I have an assignment"}
+          </button>
+          {part.key === "quiz" && questions.length === 0 && (
+            <ActionButton kind="ghost" working="Writing the quiz (up to a minute)…" onAct={async () => onDone(await api(`/lessons/${lessonId}/quiz/generate`, { json: { count: 8 } }))}>
+              Write one from my slides
+            </ActionButton>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function QuizSetup({ view, refresh }: { view: LessonView; refresh: () => Promise<void> }) {
+  const quiz = view.quizzes.find((q) => q.kind === "main");
   const [draft, setDraft] = useState<Question[] | null>(null);
   const [title, setTitle] = useState("");
-  const loaded = useRef<number | null>(null);
+  const loaded = useRef("");
   useEffect(() => {
-    if (quiz && loaded.current !== quiz.id) {
-      loaded.current = quiz.id;
+    const mark = quiz ? `${quiz.id}:${JSON.stringify(quiz.questions).length}` : "";
+    if (quiz && loaded.current !== mark) {
+      loaded.current = mark;
       setDraft(quiz.questions);
       setTitle(quiz.title);
     }
   }, [quiz]);
-  const take = (next: Quiz) => {
+  const take = async (next: Quiz) => {
+    loaded.current = `${next.id}:${JSON.stringify(next.questions).length}`;
     setDraft(next.questions);
     setTitle(next.title);
-    return refresh();
+    await refresh();
   };
   const dirty = quiz && draft && (JSON.stringify(draft) !== JSON.stringify(quiz.questions) || title !== quiz.title);
   const save = async () => take(await api(`/quizzes/${quiz!.id}`, { method: "PUT", json: { title, questions: draft } }));
+  const of = (key: string) => (draft ?? []).filter((q) => (q.source ?? "quiz") === key);
 
   return (
     <section className="panel">
-      <h2>{quiz ? "Review the quiz" : "Add the quiz"}</h2>
-      {!quiz && <p className="muted">{view.slides.length} slides are in.</p>}
-      {!quiz && (
-        <>
-          <div className="seg" role="tablist">
-            <button role="tab" aria-selected={mode === "generate"} className={mode === "generate" ? "on" : ""} onClick={() => setMode("generate")}>
-              Write one from my slides
-            </button>
-            <button role="tab" aria-selected={mode === "import"} className={mode === "import" ? "on" : ""} onClick={() => setMode("import")}>
-              I have a quiz
-            </button>
-          </div>
-          {mode === "generate" ? (
-            <div className="row end">
-              <label className="field inline">
-                <span>Questions</span>
-                <input type="number" min={3} max={15} value={count} onChange={(e) => setCount(Number(e.target.value))} />
-              </label>
-              <ActionButton working="Writing the quiz (up to a minute)…" onAct={async () => take(await api(`/lessons/${lessonId}/quiz/generate`, { json: { count } }))}>
-                Write the quiz
-              </ActionButton>
-            </div>
-          ) : (
-            <>
-              <p className="muted">Paste it in any layout, or upload the file.</p>
-              <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)} dir="auto" placeholder={"1. How many times does range(4) loop?\n   a) 3   b) 4   c) 5\n   Answer: b"} />
-              <div className="row">
-                <label className="file-pick">
-                  <input type="file" accept=".pdf,.pptx,.txt,.md" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-                  {file ? file.name : "Or choose a file"}
-                </label>
-                <ActionButton
-                  working="Reading the quiz…"
-                  onAct={async () => {
-                    const form = new FormData();
-                    if (file) form.set("file", file);
-                    form.set("text", text);
-                    await take(await api(`/lessons/${lessonId}/quiz/import`, { form }));
-                  }}
-                >
-                  Read my quiz
-                </ActionButton>
-              </div>
-            </>
-          )}
-        </>
-      )}
+      <h2>What will students answer?</h2>
+      <p className="muted">{view.slides.length} slides are in. Add a quiz, an assignment, or both. The agents read every answer, code included.</p>
+      <div className="parts">
+        {PARTS.map((part) => (
+          <PartCard key={part.key} part={part} view={view} questions={of(part.key)} onDone={take} />
+        ))}
+      </div>
       {quiz && draft && (
         <>
-          <p className="muted">Check the answer keys. The quiz can't be edited once it is open.</p>
-          <label className="field">
-            <span>Quiz title</span>
-            <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} dir="auto" />
-          </label>
-          <QuestionEditor questions={draft} onChange={setDraft} />
+          <h3 className="review-title">Review the questions</h3>
+          <p className="muted">Check the answer keys and model answers. They can't be edited once students can see them.</p>
+          {PARTS.filter((part) => of(part.key).length > 0).map((part) => (
+            <details key={part.key} className="part-review" open={of(part.key).length <= 3}>
+              <summary>
+                {part.name} ({of(part.key).length})
+              </summary>
+              <QuestionEditor
+                questions={of(part.key)}
+                source={part.key}
+                onChange={(next) => setDraft([...(part.key === "quiz" ? next : of("quiz")), ...(part.key === "assignment" ? next : of("assignment"))])}
+              />
+            </details>
+          ))}
           <div className="row sticky-actions">
             <ActionButton kind="ghost" disabled={!dirty} onAct={save} working="Saving…">
               Save changes
@@ -854,7 +897,7 @@ function QuizSetup({ view, refresh }: { view: LessonView; refresh: () => Promise
                 await refresh();
               }}
             >
-              Open quiz for the class
+              Open for the class
             </ActionButton>
           </div>
         </>
@@ -883,6 +926,15 @@ function QuizTab({ view }: { view: LessonView }) {
                 <div key={question.id}>
                   <QuestionCard number={index + 1} question={question} counts={stat?.option_counts} total={stat?.n} />
                   {stat && <p className="checks">{pct(stat.correct_rate)} answered correctly</p>}
+                  {stat?.wrong_answers && stat.wrong_answers.length > 0 && (
+                    <ul className="mistakes">
+                      {stat.wrong_answers.map((w) => (
+                        <li key={w.text}>
+                          <strong>{w.count}</strong> {w.text}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               );
             })}

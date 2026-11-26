@@ -110,7 +110,21 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs: number, deps: 
 }
 
 /** Read-only multiple-choice question, with the right answer and (optionally) counts and the trap marked. */
-export function QuestionCard({ question, number, counts, total, trapLabel }: { question: Question; number: number; counts?: number[]; total?: number; trapLabel?: string }) {
+export function QuestionCard({
+  question,
+  number,
+  counts,
+  total,
+  trapLabel,
+  mistake,
+}: {
+  question: Question;
+  number: number;
+  counts?: number[];
+  total?: number;
+  trapLabel?: string;
+  mistake?: { label: string; example?: string; count?: number };
+}) {
   return (
     <div className="question">
       <div className="question-head">
@@ -138,25 +152,52 @@ export function QuestionCard({ question, number, counts, total, trapLabel }: { q
           })}
         </ol>
       ) : (
-        <p className="model-answer">
-          Model answer: <span dir="auto">{question.answer || "—"}</span>
-        </p>
+        <>
+          {mistake && (
+            <div className="mistake">
+              <p>
+                <span className="tag warn">{trapLabel ?? "Mistake"}</span> <strong>{mistake.label}</strong>
+                {mistake.count ? <span className="count"> {mistake.count} students</span> : null}
+              </p>
+              {mistake.example && <pre dir="ltr">{mistake.example}</pre>}
+            </div>
+          )}
+          <details className="model-answer">
+            <summary>Model answer</summary>
+            {question.type === "code" ? <pre dir="ltr">{question.answer || "—"}</pre> : <span dir="auto">{question.answer || "—"}</span>}
+          </details>
+        </>
       )}
     </div>
   );
 }
 
 /** Editable list of questions (quiz drafts and follow-up quizzes). */
-export function QuestionEditor({ questions, onChange, fixedCount = false }: { questions: Question[]; onChange: (next: Question[]) => void; fixedCount?: boolean }) {
+export function QuestionEditor({
+  questions,
+  onChange,
+  fixedCount = false,
+  source,
+}: {
+  questions: Question[];
+  onChange: (next: Question[]) => void;
+  fixedCount?: boolean;
+  source?: "quiz" | "assignment";
+}) {
+  const add = (type: Question["type"]) =>
+    onChange([...questions, { id: `n${Date.now()}`, type, source, prompt: "", options: type === "mcq" ? ["", "", "", ""] : [], correct_index: 0, answer: "" }]);
   const patch = (index: number, change: Partial<Question>) => onChange(questions.map((q, i) => (i === index ? { ...q, ...change } : q)));
   return (
     <div className="q-editor">
       {questions.map((question, index) => (
         <fieldset key={question.id} className="q-edit">
-          <legend>Question {index + 1}</legend>
+          <legend>
+            Question {index + 1}
+            {question.type !== "mcq" && <span className="q-type">{question.type === "code" ? "Code" : "Written"}</span>}
+          </legend>
           <label className="field">
             <span>Question</span>
-            <textarea value={question.prompt} rows={Math.min(8, Math.max(2, question.prompt.split("\n").length))} onChange={(e) => patch(index, { prompt: e.target.value })} dir="auto" />
+            <textarea value={question.prompt} rows={Math.min(12, Math.max(2, question.prompt.split("\n").length))} onChange={(e) => patch(index, { prompt: e.target.value })} dir="auto" />
           </label>
           {question.type === "mcq" ? (
             <div className="opt-edit">
@@ -171,8 +212,12 @@ export function QuestionEditor({ questions, onChange, fixedCount = false }: { qu
             </div>
           ) : (
             <label className="field">
-              <span>Model answer</span>
-              <input type="text" value={question.answer ?? ""} dir="auto" onChange={(e) => patch(index, { answer: e.target.value })} />
+              <span>{question.type === "code" ? "Model solution (answers are checked against what it does, not its wording)" : "Model answer"}</span>
+              {question.type === "code" ? (
+                <textarea className="code-area" spellCheck={false} dir="ltr" rows={Math.min(16, Math.max(4, (question.answer ?? "").split("\n").length))} value={question.answer ?? ""} onChange={(e) => patch(index, { answer: e.target.value })} />
+              ) : (
+                <input type="text" value={question.answer ?? ""} dir="auto" onChange={(e) => patch(index, { answer: e.target.value })} />
+              )}
             </label>
           )}
           {!fixedCount && (
@@ -183,12 +228,17 @@ export function QuestionEditor({ questions, onChange, fixedCount = false }: { qu
         </fieldset>
       ))}
       {!fixedCount && (
-        <button
-          className="btn ghost"
-          onClick={() => onChange([...questions, { id: `n${Date.now()}`, type: "mcq", prompt: "", options: ["", "", "", ""], correct_index: 0 }])}
-        >
-          Add a question
-        </button>
+        <div className="row">
+          <button className="btn ghost" onClick={() => add("mcq")}>
+            Add multiple choice
+          </button>
+          <button className="btn ghost" onClick={() => add("short")}>
+            Add a written question
+          </button>
+          <button className="btn ghost" onClick={() => add("code")}>
+            Add a code question
+          </button>
+        </div>
       )}
     </div>
   );

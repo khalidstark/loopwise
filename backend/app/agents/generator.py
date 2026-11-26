@@ -103,8 +103,8 @@ def _context(lesson: dict[str, Any], quiz: dict[str, Any], mis: dict[str, Any], 
         question = by_qid.get(signal["question_id"])
         if not question:
             continue
-        wrong = f"{LETTERS[signal['option']]}. {question['options'][signal['option']]}" if "option" in signal else signal.get("text", "")
-        right = question["options"][question["correct_index"]] if question["type"] == "mcq" else question.get("answer", "")
+        wrong = f"{LETTERS[signal['option']]}. {question['options'][signal['option']]}" if "option" in signal else f"{signal.get('text', '')}. Example answer: {' '.join(str(signal.get('example', '')).split())[:500]}"
+        right = question["options"][question["correct_index"]] if question["type"] == "mcq" else str(question.get("answer", ""))[:900]
         evidence.append(f"- Original quiz question: {question['prompt']}\n  They answered: {wrong}\n  Correct: {right}")
     analysis = mis.get("analysis") or {}
     return (
@@ -272,6 +272,7 @@ def revise(proposal: dict[str, Any], note: str) -> None:
 QUIZ_ITEM = {
     "type": "object",
     "properties": {
+        "type": {"type": "string", "enum": ["mcq", "short", "code"]},
         "prompt": {"type": "string"},
         "options": {"type": "array", "items": {"type": "string"}},
         "correct_index": {"type": "integer"},
@@ -286,10 +287,11 @@ QUIZ_SCHEMA = {"type": "object", "properties": {"title": {"type": "string"}, "qu
 def write_quiz(lesson: dict[str, Any], count: int) -> dict[str, Any]:
     slides = lesson_slides(lesson["id"])
     result = llm.ask_json(
-        f"""You write a diagnostic quiz from lesson slides. Exactly {count} multiple-choice questions, 4 options each, one correct.
-The quiz must reveal WHY a student is wrong: every wrong option is the answer a specific, common wrong belief leads to. No joke options, no "all of the above".
+        f"""You write a diagnostic quiz from lesson slides. Exactly {count} questions.
+Most are multiple choice (type mcq): 4 options, one correct. The quiz must reveal WHY a student is wrong: every wrong option is the answer a specific, common wrong belief leads to. No joke options, no "all of the above".
+About one question in four is a written one (type short): the student works something out and writes the result (an output, a value, the state after some steps). Empty `options`; `answer` holds the exact expected result.
 Cover the lesson's main ideas, in the order taught. Ask students to apply ideas (predict, compute, pick the right case), not recall wording.
-correct_index is 0-based; vary its position. Leave `answer` empty. topic: 1 to 3 words. explanation: one sentence.
+correct_index is 0-based; vary its position. For mcq leave `answer` empty. topic: 1 to 3 words. explanation: one sentence.
 Work out each answer before writing correct_index.
 {STYLE}""",
         f"LESSON: {lesson['title']}\n\n{deck_text(slides, 1200)}",
@@ -300,18 +302,23 @@ Work out each answer before writing correct_index.
     return {"title": result.get("title") or f"{lesson['title']} quiz", "questions": normalise_questions(result.get("questions", []))}
 
 
-def read_quiz(text: str) -> dict[str, Any]:
-    """Turn a pasted or uploaded quiz in any layout into structured questions."""
+def read_quiz(text: str, limit: int = 12) -> dict[str, Any]:
+    """Turn a pasted or uploaded quiz or assignment in any layout into structured questions."""
     result = llm.ask_json(
-        f"""You convert a teacher's quiz, in whatever layout it was written, into structured questions. Change nothing in the wording.
-- Multiple choice: put the choices in `options` (without their letters) and set correct_index (0-based) from the answer key or marking.
+        f"""You convert a teacher's quiz, exam or assignment sheet, in whatever layout it was written, into structured questions.
+Keep the teacher's wording. Drop page furniture (university name, name and ID fields, marks tables, page numbers, "to be solved in tutorial").
+In `prompt` use markdown: fenced code blocks for code, class listings and sample input/output.
+- type mcq (multiple choice, true/false): put the choices in `options` (without their letters) and set correct_index (0-based) from the answer key or marking.
   If no answer is marked, work the answer out yourself.
-- Written/short-answer questions: empty `options`, and put the model answer in `answer` (from the key, or your own if missing).
+- type short (a value, an output, a sentence, a trace): empty `options`, and the model answer in `answer` (from the key, or your own if missing).
+- type code (write a method, a class, a program): empty `options`, and in `answer` a correct, compact solution in the language the sheet uses
+  (from the key if the sheet has one, otherwise write it and check it against the sheet's examples). The prompt must keep every requirement and the given class or method signatures.
+- An exercise with separate parts becomes separate questions. If the sheet has more than {limit} questions, keep the first {limit}.
 - topic: 1 to 3 words. explanation: empty unless the source gives one.
 {STYLE}""",
-        text[:24000],
+        text[:30000],
         QUIZ_SCHEMA,
         name="quiz",
-        max_tokens=9000,
+        max_tokens=14000,
     )
-    return {"title": result.get("title") or "Quiz", "questions": normalise_questions(result.get("questions", []))}
+    return {"title": result.get("title") or "Quiz", "questions": normalise_questions(result.get("questions", [])[:limit])}

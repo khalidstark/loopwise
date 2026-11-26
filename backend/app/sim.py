@@ -8,6 +8,7 @@ has to try again.
 from __future__ import annotations
 
 import random
+import re
 import secrets
 from typing import Any
 
@@ -50,10 +51,11 @@ def _invent_hidden(lesson: dict[str, Any], quiz: dict[str, Any]) -> list[dict[st
             options = " | ".join(f"{LETTERS[i]}. {o}{' (correct)' if i == question['correct_index'] else ''}" for i, o in enumerate(question["options"]))
             lines.append(f"[{question['id']}] {question['prompt']}\n    {options}")
         else:
-            lines.append(f"[{question['id']}] (written answer) {question['prompt']}\n    Model answer: {question.get('answer', '')}")
+            lines.append(f"[{question['id']}] ({'write code' if question['type'] == 'code' else 'written answer'}) {question['prompt']}\n    Model answer: {question.get('answer', '')}")
     result = llm.ask_json(
         "You design a realistic simulated class for testing a teaching tool. Given a quiz, name 2 or 3 common wrong beliefs real students bring to this topic. "
-        "For each, list the questions it affects and the wrong answer it leads to there: for multiple choice the option letter, for written questions a short wrong answer a student would write. "
+        "For each, list the questions it affects and the wrong answer it leads to there: for multiple choice the option letter, for written questions a short wrong answer a student would write, "
+        "for code questions only the code such a student would hand in, with no comment about the mistake: it follows the model answer's style but goes wrong exactly where the belief bites (keep it under 25 lines). "
         "Each belief should affect at least 2 questions when the quiz allows. Never use the correct answer. " + STYLE,
         f"LESSON: {lesson['title']}\n\n" + "\n".join(lines),
         {
@@ -73,6 +75,7 @@ def _invent_hidden(lesson: dict[str, Any], quiz: dict[str, Any]) -> list[dict[st
             },
         },
         name="hidden_beliefs",
+        max_tokens=9000,
     )
     by_id = {q["id"]: q for q in quiz["questions"]}
     hidden = []
@@ -88,7 +91,11 @@ def _invent_hidden(lesson: dict[str, Any], quiz: dict[str, Any]) -> list[dict[st
                 if 0 <= option < len(question["options"]) and option != question["correct_index"]:
                     answers[question["id"]] = option
             elif str(item.get("answer", "")).strip():
-                answers[question["id"]] = str(item["answer"]).strip()
+                text = str(item["answer"]).strip()
+                if question["type"] == "code":  # code only: no fences, no note to the marker
+                    fenced = re.search(r"```[\w+-]*\n(.*?)```", text, flags=re.S)
+                    text = (fenced.group(1) if fenced else text).strip()
+                answers[question["id"]] = text
         if answers:
             hidden.append({"key": belief["key"], "label": belief["label"], "share": shares[index], "stubborn": index == 1, "answers": answers})
     return hidden

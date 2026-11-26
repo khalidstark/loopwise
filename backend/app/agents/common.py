@@ -31,7 +31,7 @@ def normalise_questions(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not prompt:
             continue
         options = [str(o).strip() for o in (item.get("options") or []) if str(o).strip()]
-        kind = "mcq" if len(options) >= 2 else "short"
+        kind = "mcq" if len(options) >= 2 else "code" if item.get("type") == "code" else "short"
         question: dict[str, Any] = {
             "id": str(item.get("id") or f"q{index}"),
             "type": kind,
@@ -45,6 +45,8 @@ def normalise_questions(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
             question.update(options=options, correct_index=correct)
         else:
             question.update(options=[], answer=str(item.get("answer", "")).strip())
+        if item.get("source") in ("quiz", "assignment"):
+            question["source"] = item["source"]
         for extra in ("target", "trap_index"):
             if item.get(extra) is not None:
                 question[extra] = item[extra]

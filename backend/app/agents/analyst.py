@@ -72,8 +72,8 @@ def analyse(lesson: dict[str, Any], quiz: dict[str, Any], misconception_ids: lis
             question = by_qid.get(signal["question_id"])
             if not question:
                 continue
-            wrong = f"{LETTERS[signal['option']]}. {question['options'][signal['option']]}" if "option" in signal else signal.get("text", "")
-            right = question["options"][question["correct_index"]] if question["type"] == "mcq" else question.get("answer", "")
+            wrong = f"{LETTERS[signal['option']]}. {question['options'][signal['option']]}" if "option" in signal else f"{signal.get('text', '')}. Example answer: {' '.join(str(signal.get('example', '')).split())[:500]}"
+            right = question["options"][question["correct_index"]] if question["type"] == "mcq" else str(question.get("answer", ""))[:900]
             evidence.append(f"  - Question: {question['prompt']}\n    Students answered: {wrong}\n    Correct: {right}")
         blocks.append(f"Misconception key={mis['key']}: {mis['label']}\n{mis['description']}\nEvidence:\n" + "\n".join(evidence))
     if len(slides) > 45:  # long deck: read the search hits and their neighbours

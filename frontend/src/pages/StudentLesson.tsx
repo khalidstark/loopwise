@@ -6,6 +6,7 @@ import { StudentBar } from "./Student";
 
 function TakeQuiz({ quiz, token, refresh }: { quiz: any; token: string; refresh: () => Promise<void> }) {
   const [answers, setAnswers] = useState<Record<string, number | string>>({});
+  const mixed = new Set(quiz.questions.map((q: any) => q.source ?? "quiz")).size > 1;
   const answered = quiz.questions.filter((q: any) => answers[q.id] !== undefined && answers[q.id] !== "").length;
   return (
     <section className="panel take">
@@ -14,25 +15,50 @@ function TakeQuiz({ quiz, token, refresh }: { quiz: any; token: string; refresh:
         {quiz.kind === "followup" ? "A short check after your feedback. Read the feedback below first if you have any." : "Answer every question. You see your results as soon as you hand it in."}
       </p>
       {quiz.questions.map((question: any, index: number) => (
-        <fieldset key={question.id} className="take-q">
-          <legend>
-            <span className="qnum">Q{index + 1}</span>
-          </legend>
-          <Markdown text={question.prompt} />
-          {question.type === "mcq" ? (
-            <div className="choices">
-              {question.options.map((option: string, o: number) => (
-                <label key={o} className={`choice ${answers[question.id] === o ? "picked" : ""}`}>
-                  <input type="radio" name={`${quiz.id}-${question.id}`} checked={answers[question.id] === o} onChange={() => setAnswers({ ...answers, [question.id]: o })} />
-                  <span className="letter">{LETTERS[o]}</span>
-                  <span dir="auto">{option}</span>
-                </label>
-              ))}
-            </div>
-          ) : (
-            <textarea rows={2} dir="auto" value={(answers[question.id] as string) ?? ""} onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })} placeholder="Your answer" />
+        <div key={question.id}>
+          {mixed && (index === 0 || (quiz.questions[index - 1].source ?? "quiz") !== (question.source ?? "quiz")) && (
+            <h3 className="take-part">{(question.source ?? "quiz") === "assignment" ? "Assignment" : "Quiz"}</h3>
           )}
-        </fieldset>
+          <fieldset className="take-q">
+            <legend>
+              <span className="qnum">Q{index + 1}</span>
+              {question.type === "code" && <span className="q-type">Write code</span>}
+            </legend>
+            <Markdown text={question.prompt} />
+            {question.type === "mcq" ? (
+              <div className="choices">
+                {question.options.map((option: string, o: number) => (
+                  <label key={o} className={`choice ${answers[question.id] === o ? "picked" : ""}`}>
+                    <input type="radio" name={`${quiz.id}-${question.id}`} checked={answers[question.id] === o} onChange={() => setAnswers({ ...answers, [question.id]: o })} />
+                    <span className="letter">{LETTERS[o]}</span>
+                    <span dir="auto">{option}</span>
+                  </label>
+                ))}
+              </div>
+            ) : question.type === "code" ? (
+              <textarea
+                className="code-area"
+                rows={10}
+                dir="ltr"
+                spellCheck={false}
+                value={(answers[question.id] as string) ?? ""}
+                onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key !== "Tab" || e.shiftKey) return;
+                  e.preventDefault();
+                  const el = e.currentTarget;
+                  const at = el.selectionStart;
+                  const next = el.value.slice(0, at) + "    " + el.value.slice(el.selectionEnd);
+                  setAnswers({ ...answers, [question.id]: next });
+                  requestAnimationFrame(() => el.setSelectionRange(at + 4, at + 4));
+                }}
+                placeholder="Write your code here"
+              />
+            ) : (
+              <textarea rows={2} dir="auto" value={(answers[question.id] as string) ?? ""} onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })} placeholder="Your answer" />
+            )}
+          </fieldset>
+        </div>
       ))}
       <div className="row sticky-actions">
         <span className="muted">
@@ -83,9 +109,20 @@ function QuizResult({ quiz }: { quiz: any }) {
               ))}
             </ol>
           ) : (
-            <p className="model-answer" dir="auto">
-              You wrote: {question.your_answer || "(blank)"}. {question.correct === null || question.correct === undefined ? "Waiting to be marked." : question.correct ? "Correct." : `Model answer: ${question.model_answer}`}
-            </p>
+            <div className="written-result">
+              <p className="muted">You wrote:</p>
+              <pre dir={question.type === "code" ? "ltr" : "auto"}>{question.your_answer || "(blank)"}</pre>
+              {question.correct === null || question.correct === undefined ? (
+                <p className="muted">Waiting to be marked.</p>
+              ) : question.correct ? (
+                <p className="after-num">Correct.</p>
+              ) : (
+                <details>
+                  <summary>Model answer</summary>
+                  <pre dir={question.type === "code" ? "ltr" : "auto"}>{question.model_answer}</pre>
+                </details>
+              )}
+            </div>
           )}
         </div>
       ))}

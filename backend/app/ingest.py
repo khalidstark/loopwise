@@ -103,6 +103,13 @@ def _pptx_titles(data: bytes) -> list[str]:
 
 def file_text(filename: str, data: bytes) -> str:
     """Plain text of any supported file (for quiz import)."""
+    if filename.lower().endswith(".pdf"):
+        import pymupdf
+
+        doc = pymupdf.open(stream=data, filetype="pdf")
+        if len(doc) > 60:
+            raise ValueError("Too many pages for a quiz or assignment sheet.")
+        return _clean("\n\n".join(page.get_text("text") for page in doc))
     return "\n\n".join(f"{s['title']}\n{s['body']}" for s in parse_upload(filename, data))
 
 

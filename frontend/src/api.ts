@@ -88,7 +88,8 @@ export function image(path: string, token?: string): Promise<string> {
 
 export interface Question {
   id: string;
-  type: "mcq" | "short";
+  type: "mcq" | "short" | "code";
+  source?: "quiz" | "assignment";
   prompt: string;
   options: string[];
   correct_index?: number;
@@ -104,7 +105,7 @@ export interface QuizStats {
   correct_rate: number;
   n: number;
   option_counts?: number[];
-  wrong_answers?: { text: string; count: number }[];
+  wrong_answers?: { text: string; count: number; example?: string }[];
 }
 
 export interface Quiz {
@@ -146,7 +147,7 @@ export interface Misconception {
   id: number;
   label: string;
   description: string;
-  signals: { question_id: string; token: string; option?: number; text?: string }[];
+  signals: { question_id: string; token: string; option?: number; text?: string; example?: string }[];
   analysis: { gap: string; slide_positions: number[]; finding: string; insert_before: number; fix_direction: string } | null;
   status: "open" | "resolved" | "escalated";
   history: RoundResult[];

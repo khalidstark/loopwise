@@ -574,3 +574,26 @@ button.slide-img:hover { border-color: var(--ink); }
 .fx-slides[hidden] { display: none; }
 .tabs .log-button { margin-left: auto; align-self: center; margin-bottom: 6px; }
 .deck-cause { color: var(--red); }
+
+/* ---------- quiz and assignment parts, written and code answers ---------- */
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin: 14px 0 6px; }
+.part { border: 2px dashed var(--line); border-radius: 12px; padding: 16px 18px; }
+.part.has { border: 2px solid var(--green); background: #fbfefc; }
+.part-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-bottom: 10px; }
+.part textarea { width: 100%; margin-bottom: 8px; }
+.review-title { margin-top: 24px; }
+.part-review { border-top: 1px solid var(--line-soft); padding: 10px 0; }
+.part-review > summary { cursor: pointer; font: 700 1.05rem var(--display); padding: 4px 0; }
+.q-type { margin-inline-start: 10px; font: 700 0.75rem var(--body); padding: 2px 8px; border-radius: 99px; background: var(--ink); color: #fff; vertical-align: middle; }
+.code-area { width: 100%; font: 0.9rem/1.45 var(--mono); tab-size: 4; white-space: pre; overflow: auto; background: #f7f8fc; }
+.take-part { margin: 22px 0 4px; padding-bottom: 6px; border-bottom: 2px solid var(--ink); }
+.mistake { margin: 10px 0; padding: 10px 14px; border-radius: 8px; background: var(--red-soft); }
+.mistake p { margin: 0 0 6px; }
+.mistake pre, .model-answer pre, .written-result pre { margin: 6px 0 0; padding: 10px 12px; border-radius: 6px; background: var(--sheet); border: 1px solid var(--line); overflow: auto; max-height: 260px; font-size: 0.82rem; white-space: pre-wrap; }
+details.model-answer { margin-top: 8px; font-size: 0.9rem; }
+details.model-answer summary, .written-result summary { cursor: pointer; font-weight: 700; color: var(--ink-2); }
+.mistakes { list-style: none; padding: 0; margin: 6px 0 0; font-size: 0.9rem; color: var(--ink-2); }
+.mistakes strong { display: inline-block; min-width: 1.6em; color: var(--red); }
+.written-result p { margin: 4px 0 0; }
+.fx-more .question-head .md { max-height: 170px; overflow: auto; }
+.fx-more .question { margin-top: 12px; }
