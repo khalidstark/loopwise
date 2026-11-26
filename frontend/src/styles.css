@@ -597,3 +597,7 @@ details.model-answer summary, .written-result summary { cursor: pointer; font-we
 .written-result p { margin: 4px 0 0; }
 .fx-more .question-head .md { max-height: 170px; overflow: auto; }
 .fx-more .question { margin-top: 12px; }
+
+.yours-q { max-height: 150px; overflow: auto; }
+.yours-code pre { margin: 4px 0 8px; padding: 10px 12px; border-radius: 6px; background: var(--sheet); border: 1px solid var(--line); overflow: auto; max-height: 280px; font-size: 0.82rem; }
+.yours-code summary { cursor: pointer; font-weight: 700; }

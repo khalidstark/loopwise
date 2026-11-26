@@ -163,13 +163,32 @@ function HelpCard({ help, token, refresh }: { help: any; token: string; refresh:
           <p className="yours-title">What you answered</p>
           {help.your_answers.map((a: any, i: number) => (
             <div key={i} className="yours-item">
-              <Markdown text={a.question} />
-              <p>
-                <span className="wrong-mark">✗</span> <span dir="auto">{a.yours}</span>
-              </p>
-              <p>
-                <span className="right-mark">✓</span> <span dir="auto">{a.correct}</span>
-              </p>
+              <Markdown text={a.question} className="yours-q" />
+              {String(a.yours).includes("\n") || String(a.correct).includes("\n") ? (
+                <div className="yours-code">
+                  <div>
+                    <p>
+                      <span className="wrong-mark">✗</span> What you wrote
+                    </p>
+                    <pre dir="ltr">{a.yours}</pre>
+                  </div>
+                  <details>
+                    <summary>
+                      <span className="right-mark">✓</span> A correct solution
+                    </summary>
+                    <pre dir="ltr">{a.correct}</pre>
+                  </details>
+                </div>
+              ) : (
+                <>
+                  <p>
+                    <span className="wrong-mark">✗</span> <span dir="auto">{a.yours}</span>
+                  </p>
+                  <p>
+                    <span className="right-mark">✓</span> <span dir="auto">{a.correct}</span>
+                  </p>
+                </>
+              )}
             </div>
           ))}
         </div>

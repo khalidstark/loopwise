@@ -25,7 +25,7 @@ import pymupdf
 
 from . import db
 
-VERSION = 9  # bump to drop cached slide images after a change to the drawing code
+VERSION = 11  # bump to drop cached slide images after a change to the drawing code
 PAGE_NUMBER = re.compile(r"^\s*(\d+)(\s*/\s*\d+)?\s*$")
 
 
@@ -408,11 +408,12 @@ def _draw_steps(page: pymupdf.Page, theme: dict[str, Any], steps: list[dict[str,
         if not cells:
             page.insert_text((start + widths[0] / 2 - pymupdf.get_text_length("empty", "heit", font) / 2, y + cell_h / 2 + font * 0.36), "empty", fontsize=font, fontname="heit", color=(0.5, 0.5, 0.5))
         taken: dict[int, int] = {}
+        placed: list[tuple[float, float, int]] = []  # labels already drawn: left, right, level
         for pointer in step.get("pointers", [])[:4]:
             position = pointer.get("index")
             if not isinstance(position, int) or not 0 <= position < len(edges):
                 continue
-            label = str(pointer.get("label", ""))[:14]
+            label = str(pointer.get("label", ""))[:22]
             stack = taken.get(position, 0)
             taken[position] = stack + 1
             centre = (edges[position][0] + edges[position][1]) / 2 + stack * font * 0.9
@@ -420,7 +421,14 @@ def _draw_steps(page: pymupdf.Page, theme: dict[str, Any], steps: list[dict[str,
             tip = y - 1.2 * scale
             page.draw_line((centre, tip - unit * 0.55 * scale), (centre, tip), color=alert, width=0.7 * scale)
             page.draw_polyline([(centre - 2.2 * scale, tip - 3.4 * scale), (centre, tip), (centre + 2.2 * scale, tip - 3.4 * scale)], color=alert, width=0.7 * scale)
-            page.insert_text((centre - pymupdf.get_text_length(label, "cobo", small) / 2, tip - unit * 0.68 * scale - stack * small), label, fontsize=small, fontname="cobo", color=alert)
+            half = pymupdf.get_text_length(label, "cobo", small) / 2
+            level = 0
+            while any(lv == level and centre - half < right + 2 and centre + half > left - 2 for left, right, lv in placed):
+                level += 1
+            placed.append((centre - half, centre + half, level))
+            if level:
+                page.draw_line((centre, tip - unit * 0.55 * scale - level * small), (centre, tip - unit * 0.55 * scale), color=alert, width=0.7 * scale)
+            page.insert_text((centre - half, tip - unit * 0.68 * scale - level * small), label, fontsize=small, fontname="cobo", color=alert)
         if caption:
             box = pymupdf.Rect(start + total + unit * 0.9, y - unit * 0.5 * scale, theme["width"] - theme["margin"] * 0.6, y + cell_h + unit * 0.9 * scale)
             page.insert_htmlbox(box, f'<p>{_inline(caption)}</p>', css=_css(theme, unit * 0.9 * max(scale, 0.8)) + "p{margin:0;}")
@@ -433,6 +441,10 @@ def clean_steps(steps: Any) -> list[dict[str, Any]]:
         if not any(cells):
             cells = []
         pointers = [{"label": str(p.get("label", "")).strip()[:14], "index": p.get("index")} for p in (step.get("pointers") or []) if isinstance(p, dict) and isinstance(p.get("index"), int)]
+        merged: dict[int, str] = {}  # two labels on one cell read better as one: "front, rear"
+        for pointer in pointers:
+            merged[pointer["index"]] = f"{merged[pointer['index']]}, {pointer['label']}"[:22] if pointer["index"] in merged else pointer["label"]
+        pointers = [{"label": label, "index": index} for index, label in merged.items()]
         if cells or step.get("caption"):
             out.append({"caption": str(step.get("caption", "")).strip()[:90], "cells": cells, "pointers": pointers})
     return out[:4]

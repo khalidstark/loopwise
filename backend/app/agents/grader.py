@@ -256,7 +256,7 @@ def diagnose(lesson: dict[str, Any], quiz: dict[str, Any]) -> list[int]:
             "misconceptions",
             lesson_id=lesson_id,
             key=item["key"],
-            label=item["label"].strip().rstrip("."),
+            label=(item["label"].strip().rstrip(".")[:1].upper() + item["label"].strip().rstrip(".")[1:]),
             description=item["description"],
             signals_json=item["signals"],
             analysis_json=None,
