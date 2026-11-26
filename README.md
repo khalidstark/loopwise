@@ -17,12 +17,12 @@ Students on other devices: `LOOPWISE_TEACHER_KEY=pick-a-key HOST=0.0.0.0 ./run.s
 
 ## The 3-minute demo
 
-1. **My classes → Load the demo lesson.** A Python loops deck (10 slides with real gaps), a 10-question quiz and 30 simulated students.
+1. **My classes → Load the demo lesson.** A Python loops deck (10 slides with real gaps), a 10-question quiz and 30 simulated students. If a real lecture is at `samples/giu/queues.pdf` (kept out of the repo), the demo runs on that deck instead, with its own quiz.
 2. **Simulate 30 students answering**, then **Close the quiz and start the agents.** The agents panel shows who is working; the log records each step (about 6 seconds, see "Speed" below).
-3. Read the diagnosis: each misconception, who has it, the slide that caused it. Under each one sits the drafted fix. Use **Send back with a note** on one item to show a live rewrite (about 10 seconds), then **Approve all**.
+3. Read the diagnosis: each misconception, who has it, and the teacher's own slide that caused it, shown next to the new slide drafted in the deck's look. Help and the follow-up quiz open on a click. Use **Send back with a note** on one item to show a live rewrite (about 10 seconds), then **Approve all**.
 4. **Students** tab → **See their view** on a struggling student: their own wrong answers, the explanation, practice, and the tutor (live).
 5. **Simulate students reading help and answering**, then **Close the follow-up and measure.** One misconception resists the first approach, so round 2 drafts new help with a different one.
-6. Approve round 2, simulate, close. The report shows the before/after chart, who still needs you, and **Download the updated slides** (PowerPoint).
+6. Approve round 2, simulate, close. The report shows the before/after chart, who still needs you, what changed in the deck, and **Download the updated slides** (PDF, or PowerPoint).
 
 Other paths worth showing: **New lesson** with `samples/loops-lecture.pdf` and **I have a quiz** with `samples/loops-quiz.txt` (everything live, about 90 seconds for the whole loop); a real student joining at `/join` with the class code; `/how` for the architecture in plain words. A fuller talk track is in `docs/PITCH.md`.
 
@@ -34,6 +34,10 @@ Every model answer is saved under a hash of the exact request (`backend/llm_cach
 - After changing a prompt, refresh the demo's saved answers: `rm -rf backend/llm_cache && (cd backend && .venv/bin/python -m tests.run_loop)`, then `git add -f backend/llm_cache`.
 
 Simulated students hold hidden misconceptions (`backend/app/sim.py`) that the agents never read; they only see answers. Most students who get help learn; one misconception mostly resists the first approach. So the improvement numbers in the demo show the loop working, not a classroom result.
+
+## The deck stays the teacher's
+
+An uploaded PDF is kept page for page (PowerPoint too, converted through LibreOffice when it is installed). `backend/app/deck.py` reads a theme from it: the background every page shares, where titles sit, text sizes and colours. A slide the agents add is drawn on that theme, with boxed-cell diagrams for sequences, so it looks like part of the deck. The export puts the original pages back untouched with the new slides in place. Pasted text and the built-in demo use Loopwise's own slide look.
 
 ## How it works
 
@@ -71,5 +75,7 @@ cd backend
 ## Limits
 
 - No accounts: students are identified by a secret link from joining; the teacher side by one shared key.
-- Scanned PDFs have no text to read. Images on slides are ignored.
+- Scanned PDFs have no text to read. The agents read slide text, not pictures; pictures still show and export as they are.
+- New slides match a deck's background, fonts sizes and colours, not its exact typeface. Diagrams are rows of boxes with pointers; other drawings are not generated.
+- Saved demo answers in the repo are for the built-in lesson. A real deck's answers are saved on first run on your machine.
 - Written (short-answer) questions are graded by the model; multiple choice is exact.
