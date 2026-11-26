@@ -39,7 +39,8 @@ SLIDE_RULES = """Slide rules. The slide is drawn in the look of the teacher's ow
 - steps: a picture of a row of boxes changing, used instead of describing it in words. Use it whenever the idea is about a sequence
   (an array, list, queue, stack, string, a row of values) at successive moments. At most 3 steps, at most 8 cells each.
   cells: the values in order. pointers: labels that point at a cell by 0-based index (for example front, rear, i, top).
-  caption: at most 9 words saying what just happened. Leave steps empty when the idea is not about a sequence."""
+  caption: at most 9 words saying what just happened. Work each step out: its cells are the real contents at that moment
+  (an item that was removed is gone from the cells; use "" for an empty slot). Leave steps empty when the idea is not about a sequence."""
 HELP = {
     "type": "object",
     "properties": {

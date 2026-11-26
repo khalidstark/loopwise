@@ -429,7 +429,6 @@ def lesson_view(lesson_id: int):
         "class_size": size,
         "slides": lesson_slides(lesson_id),
         "deck": _deck_info(lesson_id),
-        "deck": _deck_info(lesson_id),
         "quizzes": quizzes,
         "misconceptions": misconceptions,
         "proposals": db.q("SELECT * FROM proposals WHERE lesson_id = ? ORDER BY round, id", (lesson_id,)),
@@ -587,6 +586,7 @@ def student_lesson(lesson_id: int, x_student_token: str | None = Header(None)):
         "student": _public(student),
         "lesson": {"id": lesson["id"], "title": lesson["title"], "stage": lesson["stage"]},
         "slides": lesson_slides(lesson_id),
+        "deck": _deck_info(lesson_id),
         "quizzes": quizzes,
         "help": helps,
     }

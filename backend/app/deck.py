@@ -25,7 +25,7 @@ import pymupdf
 
 from . import db
 
-VERSION = 5  # bump to drop cached slide images after a change to the drawing code
+VERSION = 8  # bump to drop cached slide images after a change to the drawing code
 PAGE_NUMBER = re.compile(r"^\s*(\d+)(\s*/\s*\d+)?\s*$")
 
 
@@ -99,6 +99,13 @@ def _serif(span: dict[str, Any]) -> bool:
     if re.search(r"times|serif|roman|georgia|garamond|palatino|cambria|book|minion|charter|cmr|lmr|nimbusrom|baskerville|didot|caslon", name):
         return True
     return bool(span["flags"] & 4)
+
+
+def _serif_share(spans: list[dict[str, Any]]) -> float:
+    """Share of running text (not code) set in a serif face, counted by characters."""
+    prose = [s for s in spans if not s["flags"] & 8 and not re.search(r"mono|courier|consol|menlo|typewriter|cmtt|lmtt", s["font"].lower())]
+    total = sum(len(s["text"]) for s in prose)
+    return sum(len(s["text"]) for s in prose if _serif(s)) / total if total else 0.0
 
 
 def _mode(values: list, default=None):
@@ -186,7 +193,7 @@ def read_pdf(data: bytes) -> tuple[list[dict[str, Any]], dict[str, Any], bytes]:
     theme = {
         "width": width, "height": height, "title": title, "body_size": body_size, "text": _hex(text_color),
         "accent": _hex(accents[0]) if accents else title["color"], "alert": _hex(accents[1]) if len(accents) > 1 else title["color"],
-        "keyword_bold": not accents, "serif": bool(_mode([_serif(s) for s in body_spans if not s["flags"] & 8], False)),
+        "keyword_bold": not accents, "serif": _serif_share(body_spans) > 0.5,
         "margin": margin, "content_top": title["y1"] + body_size * 0.9, "content_bottom": footer_top - body_size * 0.5, "number": number, "pages": len(pages),
     }
 
@@ -254,14 +261,14 @@ def house_theme(lesson_title: str) -> tuple[dict[str, Any], bytes]:
     page = doc.new_page(width=width, height=height)
     page.draw_rect(page.rect, color=None, fill=(1, 1, 1))
     page.draw_rect(pymupdf.Rect(0, 0, width, 9), color=None, fill=(0.094, 0.169, 0.329))
-    page.draw_rect(pymupdf.Rect(44, 78, 100, 81), color=None, fill=(1, 0.847, 0.29))
+    page.draw_rect(pymupdf.Rect(44, 84, 104, 88), color=None, fill=(1, 0.847, 0.29))
     page.draw_line((44, height - 30), (width - 44, height - 30), color=(0.85, 0.87, 0.91), width=0.7)
     page.insert_text((44, height - 15), lesson_title[:70], fontsize=8.5, color=(0.42, 0.46, 0.55), fontname="helv")
     theme = {
         "width": width, "height": height,
-        "title": {"x": 44, "y0": 34, "y1": 68, "size": 25, "color": "#182b54", "bold": True, "align": "left"},
-        "body_size": 15.5, "text": "#1c2333", "accent": "#1f4fd1", "alert": "#c8321e", "keyword_bold": True, "serif": False,
-        "margin": 44, "content_top": 98, "content_bottom": height - 38,
+        "title": {"x": 44, "y0": 32, "y1": 74, "size": 32, "color": "#182b54", "bold": True, "align": "left"},
+        "body_size": 20, "text": "#1c2333", "accent": "#1f4fd1", "alert": "#c8321e", "keyword_bold": True, "serif": False,
+        "margin": 44, "content_top": 106, "content_bottom": height - 38,
         "number": {"x0": width - 100, "x1": width - 44, "y0": height - 24, "y1": height - 13, "size": 8.5, "color": "#6b7590", "of": False, "right": True},
         "pages": 0, "house": True,
     }
@@ -376,7 +383,7 @@ def _draw_steps(page: pymupdf.Page, theme: dict[str, Any], steps: list[dict[str,
     ink, alert = _rgb(theme["text"]), _rgb(theme["alert"])
     usable = theme["width"] - 2 * theme["margin"]
     for number, step in enumerate(steps):
-        cells = [str(c) for c in step.get("cells", [])][:10]
+        cells = ["" if str(c).strip() in ("-", "_", "–", "empty") else str(c) for c in step.get("cells", [])][:10]
         caption = str(step.get("caption", "")).strip()
         y = top + number * row + unit * 1.25 * scale
         widths = [max(cell_h * 1.25, pymupdf.get_text_length(c, "hebo", font) + font * 1.1) for c in cells] or [cell_h * 3]
@@ -419,6 +426,8 @@ def clean_steps(steps: Any) -> list[dict[str, Any]]:
     out = []
     for step in steps if isinstance(steps, list) else []:
         cells = [str(c).strip()[:12] for c in (step.get("cells") or [])][:10]
+        if not any(cells):
+            cells = []
         pointers = [{"label": str(p.get("label", "")).strip()[:14], "index": p.get("index")} for p in (step.get("pointers") or []) if isinstance(p, dict) and isinstance(p.get("index"), int)]
         if cells or step.get("caption"):
             out.append({"caption": str(step.get("caption", "")).strip()[:90], "cells": cells, "pointers": pointers})
