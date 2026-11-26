@@ -29,6 +29,16 @@ VERSION = 5  # bump to drop cached slide images after a change to the drawing co
 PAGE_NUMBER = re.compile(r"^\s*(\d+)(\s*/\s*\d+)?\s*$")
 
 
+MAX_PAGES = 200
+PIXELS = 2_200_000  # no page is ever drawn bigger than this, whatever its size on paper
+
+
+def _zoom(rect: pymupdf.Rect, width: int) -> float:
+    """Scale to reach `width` pixels across, held under the pixel budget."""
+    area = max(rect.width * rect.height, 1.0)
+    return min(width / max(rect.width, 1.0), (PIXELS / area) ** 0.5)
+
+
 def lesson_dir(lesson_id: int) -> Path:
     path = db.DATA_DIR / "decks" / str(lesson_id)
     path.mkdir(parents=True, exist_ok=True)
@@ -98,8 +108,12 @@ def _mode(values: list, default=None):
 def read_pdf(data: bytes) -> tuple[list[dict[str, Any]], dict[str, Any], bytes]:
     """Slides (title, body, page), the deck's theme, and its shared background as PNG."""
     doc = pymupdf.open(stream=data, filetype="pdf")
-    pages = [(_spans(page), page.rect) for page in doc]
+    if not 0 < len(doc) <= MAX_PAGES:
+        raise ValueError(f"A deck can have up to {MAX_PAGES} pages.")
     width, height = doc[0].rect.width, doc[0].rect.height
+    if not (36 <= width <= 6000 and 36 <= height <= 6000 and 0.4 <= width / height <= 3.6):
+        raise ValueError("That page size is not a slide.")
+    pages = [(_spans(page), page.rect) for page in doc]
 
     weights: Counter = Counter()
     for spans, _ in pages:
@@ -197,13 +211,13 @@ def _background(doc: pymupdf.Document, theme: dict[str, Any], shared: set) -> by
     """What every slide shares: each page with its own text taken off, then the per-pixel median of the pages."""
     import numpy
 
-    zoom = 1600 / theme["width"]
+    zoom = _zoom(doc[0].rect, 1400)
     picks = list(range(len(doc)))
     if len(picks) > 3:
         picks = picks[1:]  # the first page is usually a title page with its own layout
-    step = max(1, len(picks) // 24)
+    step = max(1, len(picks) // 16)
     frames = []
-    for index in picks[::step][:24]:
+    for index in picks[::step][:16]:
         page = doc[index]
         for s in _spans(page):
             if (s["text"].strip(), round(s["box"][0] / 2), round(s["box"][1] / 2)) not in shared:
@@ -486,7 +500,7 @@ def slide_png(lesson_id: int, slide: dict[str, Any], total: int | None = None, w
     if target.exists():
         return target.read_bytes()
     doc = slide_document(lesson_id, slide, total)
-    zoom = width / doc[0].rect.width
+    zoom = _zoom(doc[0].rect, width)
     data = doc[0].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
     target.write_bytes(data)
     return data

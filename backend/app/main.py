@@ -77,6 +77,8 @@ def teacher_home():
         for lesson in lessons:
             lesson["pending"] = db.one("SELECT COUNT(*) AS n FROM proposals WHERE lesson_id = ? AND status = 'pending'", (lesson["id"],))["n"]
             lesson["misconceptions"] = db.one("SELECT COUNT(*) AS n FROM misconceptions WHERE lesson_id = ?", (lesson["id"],))["n"]
+            cover = db.one("SELECT id FROM slides WHERE lesson_id = ? ORDER BY position LIMIT 1", (lesson["id"],))
+            lesson["cover"] = cover["id"] if cover else None
         course["lessons"] = lessons
     return {"courses": courses}
 
@@ -426,6 +428,8 @@ def lesson_view(lesson_id: int):
         "course": course,
         "class_size": size,
         "slides": lesson_slides(lesson_id),
+        "deck": _deck_info(lesson_id),
+        "deck": _deck_info(lesson_id),
         "quizzes": quizzes,
         "misconceptions": misconceptions,
         "proposals": db.q("SELECT * FROM proposals WHERE lesson_id = ? ORDER BY round, id", (lesson_id,)),
@@ -435,6 +439,11 @@ def lesson_view(lesson_id: int):
         "max_rounds": orchestrator.MAX_ROUNDS,
         "model": {"name": llm.model(), **llm.STATS},
     }
+
+
+def _deck_info(lesson_id: int) -> dict[str, Any]:
+    theme, _ = deck.load(lesson_id)
+    return {"ratio": round(theme["width"] / theme["height"], 4), "own": not theme.get("house")}
 
 
 PNG = {"Cache-Control": "private, max-age=3600"}

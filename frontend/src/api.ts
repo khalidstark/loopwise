@@ -66,6 +66,26 @@ export async function download(path: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+const images = new Map<string, Promise<string>>();
+
+/** A picture from the API as a local URL (sent with the teacher key or the student's token). Cached per page load. */
+export function image(path: string, token?: string): Promise<string> {
+  const id = `${path}|${token ?? ""}`;
+  if (!images.has(id)) {
+    const headers: Record<string, string> = {};
+    const key = teacherKey();
+    if (key) headers["X-Teacher-Key"] = key;
+    if (token) headers["X-Student-Token"] = token;
+    const job = fetch(`/api${path}`, { headers }).then(async (response) => {
+      if (!response.ok) throw new ApiError(response.status, "Couldn't load the slide.");
+      return URL.createObjectURL(await response.blob());
+    });
+    job.catch(() => images.delete(id));
+    images.set(id, job);
+  }
+  return images.get(id)!;
+}
+
 export interface Question {
   id: string;
   type: "mcq" | "short";
