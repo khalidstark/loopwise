@@ -59,6 +59,17 @@ CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, lesson_id INTEGER NOT NULL, ts REAL, round INTEGER, agent TEXT, kind TEXT,
   title TEXT, detail TEXT, data_json TEXT
 );
+CREATE TABLE IF NOT EXISTS programs (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, status TEXT DEFAULT 'reading', manifest_json TEXT, stats_json TEXT, map_json TEXT, created REAL
+);
+CREATE TABLE IF NOT EXISTS program_docs (
+  id INTEGER PRIMARY KEY, program_id INTEGER NOT NULL, course_code TEXT, course_name TEXT, semester INTEGER, kind TEXT, ord INTEGER,
+  title TEXT, pages INTEGER, extract_json TEXT
+);
+CREATE TABLE IF NOT EXISTS program_findings (
+  id INTEGER PRIMARY KEY, program_id INTEGER NOT NULL, kind TEXT, priority TEXT, confidence TEXT, title TEXT, finding TEXT, action TEXT,
+  proposal TEXT, evidence_json TEXT, status TEXT DEFAULT 'pending', note TEXT
+);
 CREATE TABLE IF NOT EXISTS memory (
   id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, lesson_id INTEGER, kind TEXT, title TEXT,
   content TEXT, data_json TEXT, created REAL

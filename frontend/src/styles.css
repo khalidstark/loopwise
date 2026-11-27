@@ -601,3 +601,44 @@ details.model-answer summary, .written-result summary { cursor: pointer; font-we
 .yours-q { max-height: 150px; overflow: auto; }
 .yours-code pre { margin: 4px 0 8px; padding: 10px 12px; border-radius: 6px; background: var(--sheet); border: 1px solid var(--line); overflow: auto; max-height: 280px; font-size: 0.82rem; }
 .yours-code summary { cursor: pointer; font-weight: 700; }
+
+/* ---------- curriculum ---------- */
+.cu { max-width: 1120px; }
+.cu-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 18px 0 8px; }
+.cu-stats div { background: var(--sheet); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; display: grid; }
+.cu-stats strong { font: 700 2rem var(--display); }
+.cu-stats span { color: var(--ink-2); font-size: 0.9rem; }
+.cu-finding { background: var(--sheet); border: 1px solid var(--line); border-left: 6px solid var(--ink-3); border-radius: 12px; padding: 18px 22px; margin: 14px 0; }
+.cu-finding.pr-high { border-left-color: var(--red); }
+.cu-finding.pr-medium { border-left-color: var(--marker); }
+.cu-finding.st-approved { border-left-color: var(--green); }
+.cu-finding.st-dropped { opacity: 0.55; }
+.cu-finding > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.cu-kind { font-weight: 700; color: var(--ink-2); font-size: 0.9rem; }
+.cu-finding h3 { font-size: 1.25rem; margin-bottom: 4px; }
+.cu-line { position: relative; height: 46px; margin: 14px 0 6px; border-radius: 8px; background: var(--paper); overflow: hidden; }
+.cu-sem { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); padding: 4px 8px; font-size: 0.75rem; color: var(--ink-3); }
+.cu-gap { position: absolute; top: 26px; height: 8px; background: var(--red-soft); border-top: 2px dashed var(--red); }
+.cu-dot { position: absolute; top: 22px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; border: 3px solid var(--sheet); }
+.cu-dot.used, .cu-key.used { background: var(--red); }
+.cu-dot.taught, .cu-key.taught { background: var(--green); }
+.cu-evidence { display: grid; gap: 8px; margin: 8px 0 12px; }
+.cu-ev { border-top: 1px solid var(--line-soft); padding-top: 8px; }
+.cu-skill { margin: 0 0 2px; font-size: 0.9rem; }
+.cu-ref { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 2px 0; font-size: 0.9rem; max-width: none; }
+.cu-ref.none { color: var(--red); font-weight: 700; }
+.cu-key { width: 10px; height: 10px; border-radius: 50%; flex: none; align-self: center; }
+.cu-proposal { background: var(--marker-soft); border-radius: 10px; padding: 12px 16px; margin: 0 0 12px; }
+.cu-proposal p { margin: 4px 0 0; }
+.cu-action { font: 700 0.8rem var(--body); background: var(--marker); padding: 2px 10px; border-radius: 99px; }
+.cu-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; margin-top: 12px; }
+.cu-col > h3 { margin-bottom: 8px; }
+.cu-course { background: var(--sheet); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; }
+.cu-course summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 10px 14px; cursor: pointer; }
+.cu-course summary .meta { flex-basis: 100%; }
+.cu-flag { width: 10px; height: 10px; border-radius: 50%; background: var(--red); align-self: center; }
+.cu-course ol { margin: 0; padding: 0 14px 12px 34px; font-size: 0.9rem; }
+.cu-course li { padding: 3px 0; }
+.cu-course li.flagged { color: var(--red); font-weight: 700; }
+.cu-skills { display: block; color: var(--ink-3); font-size: 0.8rem; font-weight: 400; }
+.cu-more { margin: 4px 0 12px; }

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, deck, demo, ingest, llm, sim
+from . import curriculum, db, deck, demo, ingest, llm, sim
 from .agents import generator, grader, orchestrator, tutor
 from .agents.common import answer_label, class_size, lesson_slides, normalise_questions
 
@@ -505,6 +505,45 @@ def lesson_pptx(lesson_id: int):
     slides = lesson_slides(lesson_id)
     data = deck.export_pptx(lesson_id, [deck.numbered(lesson_id, slides, s) for s in slides])
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers={"Content-Disposition": 'attachment; filename="lesson-slides.pptx"'})
+
+
+# ---------- curriculum: the loop one level up ----------
+
+@app.get("/api/curriculum")
+def curriculum_list():
+    programs = db.q("SELECT id, name, status, stats_json, created FROM programs ORDER BY id DESC")
+    for program in programs:
+        program["findings"] = db.one("SELECT COUNT(*) AS n FROM program_findings WHERE program_id = ?", (program["id"],))["n"]
+    return {"programs": programs}
+
+
+@app.get("/api/curriculum/{program_id}")
+def curriculum_view(program_id: int):
+    return need(curriculum.view(program_id))
+
+
+class DecisionIn(BaseModel):
+    status: str
+    note: str = ""
+
+
+@app.post("/api/curriculum/findings/{finding_id}")
+def curriculum_decide(finding_id: int, body: DecisionIn):
+    """The course lead's call on one proposal. Nothing in a curriculum changes without it."""
+    finding = need(db.get("program_findings", finding_id))
+    if body.status not in ("approved", "dropped", "pending"):
+        raise HTTPException(422, "Unknown decision.")
+    db.update("program_findings", finding_id, status=body.status, note=body.note.strip()[:500])
+    return db.get("program_findings", finding_id)
+
+
+@app.delete("/api/curriculum/{program_id}")
+def curriculum_delete(program_id: int):
+    need(db.get("programs", program_id))
+    for table in ("program_docs", "program_findings"):
+        db.run(f"DELETE FROM {table} WHERE program_id = ?", (program_id,))
+    db.run("DELETE FROM programs WHERE id = ?", (program_id,))
+    return {"ok": True}
 
 
 # ---------- students ----------

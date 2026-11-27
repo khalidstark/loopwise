@@ -44,6 +44,19 @@ A lesson takes a quiz, an assignment, or both; students answer them as one hand-
 - **Simulated students** hand in code that goes wrong where their hidden belief bites.
 - Follow-up quizzes and practice are multiple choice.
 
+## The curriculum loop
+
+The same idea one level up: instead of one lecture, a whole program. Every document it is given (syllabus, lecture deck, assignment, lab, exam) is read into what it **teaches**, what it **assumes**, and what it **tests**. On one timeline that shows where the curriculum itself breaks: a skill used or tested before it is taught, tested but never taught, taught but never tested, or taught in two courses. The Curriculum Analyst writes each as a finding with one proposal (reorder, add a bridge, move a topic, add an assessment, coordinate two courses) that a course lead approves or drops at `/curriculum`.
+
+```sh
+cd backend && .venv/bin/python -m app.curriculum build path/to/manifest.json   # reads every document, then analyses
+.venv/bin/python -m app.curriculum analyse 1                                     # analyse again without re-reading
+```
+
+The manifest lists courses with a semester and their documents (`kind`: syllabus, lecture, assignment, lab, exam; `order`; `title`; `path`). Paths are read on this computer only; the web API never takes a file path.
+
+Limits: evidence is the documents alone, so findings are about structure, not about how students did. Skills are matched by meaning by the model and can be matched wrongly, so findings need a human check against the source. Where a sheet falls in a semester is estimated from its number. Grades, project marks, survey answers and the lesson loop's misconception data are the next evidence to attach per skill.
+
 ## The deck stays the teacher's
 
 An uploaded PDF is kept page for page (PowerPoint too, converted through LibreOffice when it is installed). `backend/app/deck.py` reads a theme from it: the background every page shares, where titles sit, text sizes and colours. A slide the agents add is drawn on that theme, with boxed-cell diagrams for sequences, so it looks like part of the deck. The export puts the original pages back with the new slides in place, and once a slide has been added every page is renumbered (6 / 26) so the deck counts straight through. Pasted text and the built-in demo use Loopwise's own slide look.

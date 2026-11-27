@@ -21,6 +21,7 @@ export function TeacherBar({ crumb }: { crumb?: { label: string; to?: string } }
           <Logo />
         </Link>
         <Link to="/teach">My classes</Link>
+        <Link to="/curriculum">Curriculum</Link>
         {crumb && <span aria-current="page">{crumb.label}</span>}
       </div>
       <Link to="/how" className="btn quiet small">

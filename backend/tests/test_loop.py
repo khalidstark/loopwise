@@ -69,9 +69,9 @@ def test_full_loop_retries_the_stubborn_misconception(client):
     v = view(client, lesson_id)
     assert v["lesson"]["stage"] == "approval" and v["lesson"]["round"] == 1
     labels = {m["label"]: m for m in v["misconceptions"]}
-    assert set(labels) == {"range includes its stop value", "while never passes its limit"}  # the bogus one is dropped
-    assert labels["range includes its stop value"]["affected"] == 18
-    assert labels["range includes its stop value"]["analysis"]["slide_positions"] == [4, 5]  # slide 99 doesn't exist
+    assert set(labels) == {"Range includes its stop value", "While never passes its limit"}  # the bogus one is dropped
+    assert labels["Range includes its stop value"]["affected"] == 18
+    assert labels["Range includes its stop value"]["analysis"]["slide_positions"] == [4, 5]  # slide 99 doesn't exist
     kinds = sorted(p["kind"] for p in v["proposals"])
     assert kinds == ["followup_quiz", "help", "help", "slide", "slide"]
     assert not client.get(f"/api/lessons/{lesson_id}").json()["quizzes"][1:], "no follow-up before approval"
@@ -88,12 +88,12 @@ def test_full_loop_retries_the_stubborn_misconception(client):
     client.post(f"/api/quizzes/{follow['id']}/close")
     v = view(client, lesson_id)
     by = {m["label"]: m for m in v["misconceptions"]}
-    assert by["range includes its stop value"]["status"] == "resolved"
-    assert by["while never passes its limit"]["status"] == "open"  # the stubborn one
+    assert by["Range includes its stop value"]["status"] == "resolved"
+    assert by["While never passes its limit"]["status"] == "open"  # the stubborn one
     assert v["lesson"]["round"] == 2 and v["lesson"]["stage"] == "approval"
     round2 = [p for p in v["proposals"] if p["round"] == 2]
     assert sorted(p["kind"] for p in round2) == ["followup_quiz", "help"]
-    first_approach = by["while never passes its limit"]["history"][0]["approach"]
+    first_approach = by["While never passes its limit"]["history"][0]["approach"]
     assert next(p for p in round2 if p["kind"] == "help")["payload"]["approach"] != first_approach
     assert any(m["kind"] == "approach_result" for m in v["memory"])
 
